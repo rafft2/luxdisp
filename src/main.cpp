@@ -58,7 +58,7 @@ struct vec3
     }
 };
 
-vec3 operator+(vec3 &a, vec3 b)
+vec3 operator+(const vec3 &a, const vec3 &b)
 {
     vec3 result;
     result.x = a.x + b.x;
@@ -67,7 +67,7 @@ vec3 operator+(vec3 &a, vec3 b)
     return(result);
 }
 
-vec3 operator-(vec3 &a, vec3 b)
+vec3 operator-(const vec3 &a, const vec3 &b)
 {
     vec3 result;
     result.x = a.x - b.x;
@@ -82,6 +82,21 @@ vec3 operator*(const vec3 &a, f32 v)
     result.x = a.x * v;
     result.y = a.y * v;
     result.z = a.z * v;
+    return(result);
+}
+
+vec3 operator*(f32 v, const vec3 &a)
+{
+    vec3 result = a * v;
+    return(result);
+}
+
+vec3 operator/(const vec3 &a, f32 v)
+{
+    vec3 result;
+    result.x = a.x / v;
+    result.y = a.y / v;
+    result.z = a.z / v;
     return(result);
 }
 
@@ -100,6 +115,12 @@ f32 LengthSquared(vec3 a)
 f32 Length(vec3 a)
 {
     f32 result = std::sqrt(LengthSquared(a));
+    return(result);
+}
+
+vec3 Normalize(vec3 a)
+{
+    vec3 result = a / Length(a);
     return(result);
 }
 
@@ -122,23 +143,36 @@ vec3 RayAt(Ray r, f32 t)
 
 int main(void)
 {
-    u32 image_width = 400; u32 image_height = 225;
+    u32 image_width = 400;
+    f32 aspect_ratio = 16.0f / 9.0f;
+    u32 image_height = (u32)((f32)image_width / aspect_ratio);
     color *image_data = (color*)malloc(sizeof(color) * image_width * image_height);
+    
+    vec3 camera_center = { 0.0f, 0.0f, 0.0f };
+    vec3 camera_direction = { 0.0f, 0.0f, -1.0f };
+    
+    f32 viewport_height = 2.0f;
+    f32 viewport_width = viewport_height * aspect_ratio;
+    vec3 viewport_u = { viewport_width, 0.0f, 0.0f };
+    vec3 viewport_v = { 0.0f, -viewport_height, 0.0f };
+    vec3 viewport_upper_left = camera_center + camera_direction - viewport_u/2.0f - viewport_v/2.0f;
+
+    vec3 pixel_delta_u = viewport_u / (f32)image_width;
+    vec3 pixel_delta_v = viewport_v / (f32)image_height;
+    vec3 pixel_upper_left = viewport_upper_left + 0.5f * (pixel_delta_u + pixel_delta_v);
+    
     for ( u32 x = 0; x < image_width; x++ )
     {
         for ( u32 y = 0; y < image_height; y++ )
         {
-            image_data[y * image_width + x] = Color(60, 120, 40);
+            vec3 pixel_center = pixel_upper_left + (x * pixel_delta_u) + (y * pixel_delta_v);
+            Ray r = { camera_center, Normalize(pixel_center - camera_center)};
+            color pixel_color = Color((u8)(r.direction.y * 255.0f));
+            image_data[y * image_width + x] = pixel_color;
         }
     }
-    i32 ok = stbi_write_png("output/img.png", image_width, image_height, 4, (u8*)image_data, 4);
+    i32 ok = stbi_write_png("output/img.png", image_width, image_height, 4, (u8*)image_data, image_width * 4);
     ASSERT(ok, "stbi_write_png failed.");
-
-    Ray r = { { 2.0f, 3.0f, 5.0f }, { -1.0f, 2.0f, 1.5f } };
-    f32 t = -2.0f;
-    VecPrintDebug(RayAt(r, t));
-    VecPrintDebug(r.origin);
-    VecPrintDebug(r.direction);
 
     return(0);
 }
