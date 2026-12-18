@@ -26,27 +26,6 @@ typedef signed int b32;
 #define MINIMUM(a, b) (((a) < (b)) ? (a) : (b))
 #define MAXIMUM(a, b) (((a) > (b)) ? (a) : (b))
 
-struct color
-{
-    u8 r, g, b, a;
-};
-
-color Color(u8 r, u8 g, u8 b, u8 a)
-{
-    color result = { r, g, b, a };
-    return(result);
-}
-color Color(u8 r, u8 g, u8 b)
-{
-    color result = Color(r, g, b, 255);
-    return(result);
-}
-color Color(u8 v)
-{
-    color result = Color(v, v, v);
-    return(result);
-}
-
 struct vec3
 {
     f32 x, y, z;
@@ -70,6 +49,14 @@ vec3 operator+(const vec3 &a, const vec3 &b)
     result.y = a.y + b.y;
     result.z = a.z + b.z;
     return(result);
+}
+
+vec3& operator+=(vec3 &a, const vec3 &b)
+{
+    a.x += b.x;
+    a.y += b.y;
+    a.z += b.z;
+    return(a);
 }
 
 vec3 operator-(const vec3 &a, const vec3 &b)
@@ -105,6 +92,14 @@ vec3 operator/(const vec3 &a, f32 v)
     return(result);
 }
 
+vec3& operator/=(vec3 &a, f32 b)
+{
+    a.x /= b;
+    a.y /= b;
+    a.z /= b;
+    return(a);
+}
+
 f32 DotProduct(vec3 a, vec3 b)
 {
     f32 result = a.x * b.x + a.y * b.y + a.z * b.z;
@@ -130,6 +125,33 @@ vec3 Normalize(vec3 a)
 }
 
 void VecPrintDebug(vec3 a) { printf("vec3 { x: %f, y: %f, z: %f }\n", a.x, a.y, a.z); }
+
+struct color
+{
+    u8 r, g, b, a;
+};
+
+color Color(u8 r, u8 g, u8 b, u8 a)
+{
+    color result = { r, g, b, a };
+    return(result);
+}
+color Color(u8 r, u8 g, u8 b)
+{
+    color result = Color(r, g, b, 255);
+    return(result);
+}
+color Color(u8 v)
+{
+    color result = Color(v, v, v);
+    return(result);
+}
+
+color Color(vec3 v)
+{
+    color result = Color((u8)v.x, (u8)v.y, (u8)v.z);
+    return(result);
+}
 
 struct Ray
 {
@@ -181,6 +203,12 @@ hit_sphere_result RayHitSphere(Sphere sphere, Ray ray)
     }
 }
 
+f32 GetRandomFloat()
+{
+    f32 result = (f32)rand() / ((f32)RAND_MAX + 1.0);
+    return(result);
+}
+
 int main(void)
 {
     u32 image_width = 400;
@@ -200,22 +228,39 @@ int main(void)
     vec3 pixel_delta_u = viewport_u / (f32)image_width;
     vec3 pixel_delta_v = viewport_v / (f32)image_height;
     vec3 pixel_upper_left = viewport_upper_left + 0.5f * (pixel_delta_u + pixel_delta_v);
+
+    Sphere sphere_list[2] =
+    {
+        { {0.0f, -100.5f, -1.0f}, 100.0f },
+        { {0.0f, 0.0f, -1.0f}, 0.5f },
+    };
     
     for ( u32 x = 0; x < image_width; x++ )
     {
         for ( u32 y = 0; y < image_height; y++ )
         {
-            vec3 pixel_center = pixel_upper_left + (x * pixel_delta_u) + (y * pixel_delta_v);
-            Ray r = { camera_center, Normalize(pixel_center - camera_center)};
-            color pixel_color = Color(0);
-            Sphere sphere = { {0.0f, 0.0f, -1.0f}, 0.5f };
-            hit_sphere_result hit_result = RayHitSphere(sphere, r);
-            if(hit_result.has_hit)
+            vec3 pixel_color = vec3(0.0f); u32 sample_count = 32;
+            for ( u32 sample_idx = 0; sample_idx < sample_count; sample_idx++)
             {
-                vec3 surface_shade = (hit_result.surface_normal + vec3(1.0f)) * 0.5f * 255.0f;
-                pixel_color = Color((u8)surface_shade.x, (u8)surface_shade.y, (u8)surface_shade.z);
+                vec3 sample_center = { GetRandomFloat() - 0.5f, GetRandomFloat() - 0.5f, 0.0f };
+                vec3 pixel_center = pixel_upper_left + (((f32)x + sample_center.x) * pixel_delta_u) + (((f32)y + sample_center.y) * pixel_delta_v);
+                Ray r = { camera_center, Normalize(pixel_center - camera_center)};
+                vec3 surface_color = vec3(0.0f);
+                for ( auto &sphere : sphere_list )
+                {
+                    f32 closest_hit = FLT_MAX;
+                    hit_sphere_result hit_result = RayHitSphere(sphere, r);
+                    if(hit_result.has_hit && hit_result.t > 0 && hit_result.t < closest_hit)
+                    {
+                        closest_hit = hit_result.t;
+                        vec3 surface_shade = (hit_result.surface_normal + vec3(1.0f)) * 0.5f * 255.0f;
+                        surface_color = surface_shade;
+                    }
+                }
+                pixel_color += surface_color;
             }
-            image_data[y * image_width + x] = pixel_color;
+            pixel_color /= (f32)sample_count;
+            image_data[y * image_width + x] = Color(pixel_color);
         }
     }
     i32 ok = stbi_write_png("output/img.png", image_width, image_height, 4, (u8*)image_data, image_width * 4);
