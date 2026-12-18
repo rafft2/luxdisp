@@ -149,7 +149,7 @@ color Color(u8 v)
 
 color Color(vec3 v)
 {
-    color result = Color((u8)v.x, (u8)v.y, (u8)v.z);
+    color result = Color((u8)(v.x * 255.0f), (u8)(v.y * 255.0f), (u8)(v.z * 255.0f));
     return(result);
 }
 
@@ -182,6 +182,7 @@ struct hit_sphere_result
     b32 has_hit;
     f32 t;
     vec3 surface_normal;
+    vec3 position;
 };
 hit_sphere_result RayHitSphere(Sphere sphere, Ray ray)
 {
@@ -198,15 +199,107 @@ hit_sphere_result RayHitSphere(Sphere sphere, Ray ray)
         f32 t1 = (-b + sqrt(determinant)) / (2.0f * a);
         f32 t2 = (-b - sqrt(determinant)) / (2.0f * a);
         result.t = MINIMUM(t1, t2);
-        result.surface_normal = Normalize(RayAt(ray, result.t) - sphere.center);
+        result.position = RayAt(ray, result.t);
+        result.surface_normal = Normalize(result.position - sphere.center);
         return(result);
     }
 }
 
-f32 GetRandomFloat()
+f32 RandomFloat()
 {
     f32 result = (f32)rand() / ((f32)RAND_MAX + 1.0);
     return(result);
+}
+f32 RandomFloat(f32 min, f32 max)
+{
+    f32 result = RandomFloat() * (max - min) + min;
+    return(result);
+}
+
+vec3 RandomVec3()
+{
+    vec3 result = { RandomFloat(), RandomFloat(), RandomFloat() };
+    return(result);
+}
+vec3 RandomVec3(f32 min, f32 max)
+{
+    vec3 result = { RandomFloat(min, max), RandomFloat(min, max), RandomFloat(min, max) };
+    return(result);
+}
+
+b32 NearZero(f32 value)
+{
+    if(fabsf(value) <= FLT_EPSILON * 5.0f) { return(1); }
+    else { return(0); }
+}
+
+vec3 RandomUnitVec3()
+{
+    while ( true )
+    {
+        vec3 test_vec = RandomVec3(-1.0f, 1.0f);
+        f32 length_squared = LengthSquared(test_vec);
+        if(!NearZero(length_squared) && length_squared <= 1.0f)
+        {
+            vec3 result = test_vec / sqrt(length_squared);
+            return(result);
+        }
+    }
+}
+
+vec3 RandomVec3OnHemisphere(vec3 normal)
+{
+    vec3 unit_sphere_vec = RandomUnitVec3();
+    if(DotProduct(unit_sphere_vec, normal) > 0.0f) { return(unit_sphere_vec); }
+    else { return(-unit_sphere_vec); }
+}
+
+f32 GammaFromLinear(f32 linear)
+{
+    f32 result = linear > 0 ? sqrt(linear) : 0;
+    return(result);
+}
+
+vec3 GammaFromLinear(vec3 linear)
+{
+    vec3 result;
+    result.x = GammaFromLinear(linear.x);
+    result.y = GammaFromLinear(linear.y);
+    result.z = GammaFromLinear(linear.z);
+    return(result);
+}
+
+#include "vector"
+std::vector<Sphere> world =
+{
+    { {0.0f, -100.5f, -1.0f}, 100.0f },
+    { {0.0f, 0.0f, -1.0f}, 0.5f },
+};
+
+vec3 sky_color = vec3(1.0f, 0.8f, 0.8f);
+vec3 black_color = vec3(0.0f);
+vec3 ShootRay(Ray ray, std::vector<Sphere> &world, f32 closest_hit, u32 depth)
+{
+    if(depth <= 0) { return(black_color); }
+    hit_sphere_result best_hit = {};
+    for ( auto &object : world )
+    {
+        hit_sphere_result hit_result = RayHitSphere(object, ray);
+        if(hit_result.has_hit && hit_result.t > 1e-4f && hit_result.t < closest_hit)
+        {
+            closest_hit = hit_result.t;
+            best_hit = hit_result;
+        }
+    }
+
+    if(best_hit.has_hit)
+    {
+        vec3 scatter_direction = best_hit.surface_normal + RandomUnitVec3();
+        Ray scatter_ray = { best_hit.position + 1e-3f * best_hit.surface_normal, scatter_direction };
+        vec3 surface_shade = 0.5f * ShootRay(scatter_ray, world, closest_hit, depth - 1);
+        return(surface_shade);
+    }
+    return(sky_color);
 }
 
 int main(void)
@@ -229,38 +322,22 @@ int main(void)
     vec3 pixel_delta_v = viewport_v / (f32)image_height;
     vec3 pixel_upper_left = viewport_upper_left + 0.5f * (pixel_delta_u + pixel_delta_v);
 
-    Sphere sphere_list[2] =
-    {
-        { {0.0f, -100.5f, -1.0f}, 100.0f },
-        { {0.0f, 0.0f, -1.0f}, 0.5f },
-    };
-    
     for ( u32 x = 0; x < image_width; x++ )
     {
         for ( u32 y = 0; y < image_height; y++ )
         {
-            vec3 pixel_color = vec3(0.0f); u32 sample_count = 32;
+            vec3 pixel_color = vec3(0.0f); u32 sample_count = 16;
             for ( u32 sample_idx = 0; sample_idx < sample_count; sample_idx++)
             {
-                vec3 sample_center = { GetRandomFloat() - 0.5f, GetRandomFloat() - 0.5f, 0.0f };
+                vec3 sample_center = { RandomFloat(-0.5f, 0.5f), RandomFloat(-0.5f, 0.5f), 0.0f };
                 vec3 pixel_center = pixel_upper_left + (((f32)x + sample_center.x) * pixel_delta_u) + (((f32)y + sample_center.y) * pixel_delta_v);
-                Ray r = { camera_center, Normalize(pixel_center - camera_center)};
-                vec3 surface_color = vec3(0.0f);
-                for ( auto &sphere : sphere_list )
-                {
-                    f32 closest_hit = FLT_MAX;
-                    hit_sphere_result hit_result = RayHitSphere(sphere, r);
-                    if(hit_result.has_hit && hit_result.t > 0 && hit_result.t < closest_hit)
-                    {
-                        closest_hit = hit_result.t;
-                        vec3 surface_shade = (hit_result.surface_normal + vec3(1.0f)) * 0.5f * 255.0f;
-                        surface_color = surface_shade;
-                    }
-                }
+                Ray ray = { camera_center, Normalize(pixel_center - camera_center)};
+                u32 max_depth = 8;
+                vec3 surface_color = ShootRay(ray, world, FLT_MAX, max_depth);
                 pixel_color += surface_color;
             }
             pixel_color /= (f32)sample_count;
-            image_data[y * image_width + x] = Color(pixel_color);
+            image_data[y * image_width + x] = Color(GammaFromLinear(pixel_color));
         }
     }
     i32 ok = stbi_write_png("output/img.png", image_width, image_height, 4, (u8*)image_data, image_width * 4);
