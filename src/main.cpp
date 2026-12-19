@@ -19,6 +19,7 @@
 
 typedef signed int i32;
 typedef unsigned char u8;
+typedef unsigned short u16;
 typedef unsigned int u32;
 typedef float f32;
 typedef signed int b32;
@@ -65,6 +66,15 @@ vec3 operator-(const vec3 &a, const vec3 &b)
     result.x = a.x - b.x;
     result.y = a.y - b.y;
     result.z = a.z - b.z;
+    return(result);
+}
+
+vec3 operator*(const vec3 &a, const vec3 &b)
+{
+    vec3 result;
+    result.x = a.x * b.x;
+    result.y = a.y * b.y;
+    result.z = a.z * b.z;
     return(result);
 }
 
@@ -153,6 +163,8 @@ color Color(vec3 v)
     return(result);
 }
 
+#define HIT_EPSILON 1e-5f
+#define OFFSET_EPSILON 1e-4f
 struct Ray
 {
     vec3 origin;
@@ -168,13 +180,36 @@ vec3 RayAt(Ray r, f32 t)
     return(result);
 }
 
+enum MaterialType : u16
+{
+    MaterialType_Diffuse = 0,
+    MaterialType_Metal,
+    MaterialType_Dielectric,
+
+    MateralType_Count
+};
+struct Material
+{
+    MaterialType type;
+    vec3 albedo;
+    f32 roughness;
+    f32 refraction_index;
+
+    Material() = default;
+    Material(MaterialType t, vec3 a) { type = t; albedo = a; roughness = 0.0f; refraction_index = 1.0f; }
+    Material(MaterialType t, vec3 a, f32 r) { type = t; albedo = a; roughness = r; refraction_index = 1.0f; }
+    Material(MaterialType t, vec3 a, f32 r, f32 ridx) { type = t; albedo = a; roughness = r; refraction_index = ridx; }
+};
+
 struct Sphere
 {
     vec3 center;
     f32 radius;
+    Material material;
 
     Sphere() = default;
-    Sphere(vec3 c, f32 r) { center = c; radius = r; }
+    Sphere(vec3 c, f32 r) { center = c; radius = r; material = { MaterialType_Diffuse, { 0.5f, 0.5f, 0.5f}}; }
+    Sphere(vec3 c, f32 r, Material mat) { center = c; radius = r; material = mat; }
 };
 
 struct hit_sphere_result
@@ -183,6 +218,7 @@ struct hit_sphere_result
     f32 t;
     vec3 surface_normal;
     vec3 position;
+    Material material;
 };
 hit_sphere_result RayHitSphere(Sphere sphere, Ray ray)
 {
@@ -198,9 +234,14 @@ hit_sphere_result RayHitSphere(Sphere sphere, Ray ray)
         result.has_hit = 1; 
         f32 t1 = (-b + sqrt(determinant)) / (2.0f * a);
         f32 t2 = (-b - sqrt(determinant)) / (2.0f * a);
-        result.t = MINIMUM(t1, t2);
+        f32 t = MINIMUM(t1, t2);
+        if (t <= HIT_EPSILON) { t = MAXIMUM(t1, t2); }
+        if (t <= HIT_EPSILON) { result.has_hit = 0; return(result); }
+
+        result.t = t;
         result.position = RayAt(ray, result.t);
         result.surface_normal = Normalize(result.position - sphere.center);
+        result.material = sphere.material;
         return(result);
     }
 }
@@ -232,6 +273,11 @@ b32 NearZero(f32 value)
     if(fabsf(value) <= FLT_EPSILON * 5.0f) { return(1); }
     else { return(0); }
 }
+b32 NearZero(vec3 a)
+{
+    if(NearZero(a.x) && NearZero(a.y) && NearZero(a.z)) { return(1); }
+    else { return(0); }
+}
 
 vec3 RandomUnitVec3()
 {
@@ -254,6 +300,21 @@ vec3 RandomVec3OnHemisphere(vec3 normal)
     else { return(-unit_sphere_vec); }
 }
 
+vec3 Reflect(vec3 v, vec3 n)
+{
+    vec3 result = v - 2.0f * DotProduct(v, n) * n;
+    return(result);
+}
+
+vec3 Refract(vec3 v, vec3 n, f32 refraction_ratio)
+{
+    f32 cos_theta = std::fmin(DotProduct(-v, n), 1.0f);
+    vec3 perp_component = refraction_ratio * (v + cos_theta * n);
+    vec3 parallel_component = -std::sqrt(std::fabs(1.0f - LengthSquared(perp_component))) * n;
+    vec3 result = perp_component + parallel_component;
+    return(result);
+}
+
 f32 GammaFromLinear(f32 linear)
 {
     f32 result = linear > 0 ? sqrt(linear) : 0;
@@ -273,11 +334,16 @@ vec3 GammaFromLinear(vec3 linear)
 std::vector<Sphere> world =
 {
     { {0.0f, -100.5f, -1.0f}, 100.0f },
-    { {0.0f, 0.0f, -1.0f}, 0.5f },
+    { {2.0f, 0.0f, -1.5f}, 0.5f },
+    { {0.0f, 0.0f, -1.0f}, 0.5f, {MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f } },
+    { {0.0f, 0.0f, -1.0f}, 0.35f, {MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f } },
+    { {0.75f, 0.25f, -0.5f}, 0.3f, {MaterialType_Metal, {0.2f, 0.2f, 0.9f}, 1.0f } },
+    { {-1.2f, -0.2f, -1.0f}, 0.45f, {MaterialType_Metal, {0.95f, 0.35f, 0.25f}, 0.5f } },
 };
 
-vec3 sky_color = vec3(1.0f, 0.8f, 0.8f);
+vec3 sky_color = vec3(0.8f, 0.8f, 1.0f);
 vec3 black_color = vec3(0.0f);
+vec3 white_color = vec3(1.0f);
 vec3 ShootRay(Ray ray, std::vector<Sphere> &world, f32 closest_hit, u32 depth)
 {
     if(depth <= 0) { return(black_color); }
@@ -285,7 +351,7 @@ vec3 ShootRay(Ray ray, std::vector<Sphere> &world, f32 closest_hit, u32 depth)
     for ( auto &object : world )
     {
         hit_sphere_result hit_result = RayHitSphere(object, ray);
-        if(hit_result.has_hit && hit_result.t > 1e-4f && hit_result.t < closest_hit)
+        if(hit_result.has_hit && hit_result.t > HIT_EPSILON && hit_result.t < closest_hit)
         {
             closest_hit = hit_result.t;
             best_hit = hit_result;
@@ -294,13 +360,55 @@ vec3 ShootRay(Ray ray, std::vector<Sphere> &world, f32 closest_hit, u32 depth)
 
     if(best_hit.has_hit)
     {
-        vec3 scatter_direction = best_hit.surface_normal + RandomUnitVec3();
-        Ray scatter_ray = { best_hit.position + 1e-3f * best_hit.surface_normal, scatter_direction };
-        vec3 surface_shade = 0.5f * ShootRay(scatter_ray, world, closest_hit, depth - 1);
-        return(surface_shade);
+        switch ( best_hit.material.type )
+        {
+            case MaterialType_Diffuse:
+            {
+                vec3 scatter_direction = best_hit.surface_normal + RandomUnitVec3();
+                if(NearZero(scatter_direction)) { scatter_direction = best_hit.surface_normal; }
+
+                Ray scatter_ray = { best_hit.position + OFFSET_EPSILON * best_hit.surface_normal, scatter_direction };
+                vec3 surface_shade = best_hit.material.albedo * ShootRay(scatter_ray, world, closest_hit, depth - 1);
+                return(surface_shade);
+            } break;
+
+            case MaterialType_Metal:
+            {
+                vec3 reflected_direction = Normalize(Reflect(ray.direction, best_hit.surface_normal) + best_hit.material.roughness * RandomUnitVec3());
+                if(DotProduct(reflected_direction, best_hit.surface_normal) <= 0) { return(black_color); }
+
+                Ray reflected_ray = { best_hit.position + OFFSET_EPSILON * best_hit.surface_normal, reflected_direction };
+                vec3 surface_shade = best_hit.material.albedo * ShootRay(reflected_ray, world, closest_hit, depth - 1);
+                return(surface_shade);
+            } break;
+
+            case MaterialType_Dielectric:
+            {
+                f32 refraction_ratio = best_hit.material.refraction_index;
+                ray.direction = Normalize(ray.direction);
+                vec3 refracted_direction = Refract(ray.direction, best_hit.surface_normal, refraction_ratio);
+                Ray refracted_ray = { best_hit.position - OFFSET_EPSILON * best_hit.surface_normal, refracted_direction };
+
+                f32 cos_theta = std::fmin(DotProduct(-ray.direction, best_hit.surface_normal), 1.0f);
+                f32 sin_theta = std::sqrt(1.0f - cos_theta*cos_theta);
+                if(refraction_ratio * sin_theta > 1.0f)
+                {
+                    refracted_ray.origin = best_hit.position + OFFSET_EPSILON * best_hit.surface_normal;
+                    refracted_ray.direction = Reflect(ray.direction, best_hit.surface_normal);
+                }
+                vec3 surface_shade = white_color * ShootRay(refracted_ray, world, closest_hit, depth - 1);
+                return(surface_shade);
+            } break;
+
+            default: { ASSERT(0, "invalid code path"); }
+        }
     }
     return(sky_color);
 }
+
+#define PI32 3.14159265359f
+#define RAD_FROM_DEG(degrees) ((degrees) * PI32 / 180.0f)
+#define DEG_FROM_RAD(radians) ((radians) * 180.0f / PI32)
 
 int main(void)
 {
@@ -311,8 +419,9 @@ int main(void)
     
     vec3 camera_center = { 0.0f, 0.0f, 0.0f };
     vec3 camera_direction = { 0.0f, 0.0f, -1.0f };
-    
-    f32 viewport_height = 2.0f;
+
+    f32 vertical_field_of_view_rad = RAD_FROM_DEG(90.0f);
+    f32 viewport_height = 2.0f * std::tan(vertical_field_of_view_rad / 2.0f);
     f32 viewport_width = viewport_height * aspect_ratio;
     vec3 viewport_u = { viewport_width, 0.0f, 0.0f };
     vec3 viewport_v = { 0.0f, -viewport_height, 0.0f };
