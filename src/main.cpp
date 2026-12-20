@@ -116,6 +116,15 @@ f32 DotProduct(vec3 a, vec3 b)
     return(result);
 }
 
+vec3 CrossProduct(vec3 a, vec3 b)
+{
+    vec3 result;
+    result.x = a.y * b.z - a.z * b.y;
+    result.y = a.z * b.x - a.x * b.z;
+    result.z = a.x * b.y - a.y * b.x;
+    return(result);
+}
+
 f32 LengthSquared(vec3 a)
 {
     f32 result = DotProduct(a, a);
@@ -410,6 +419,47 @@ vec3 ShootRay(Ray ray, std::vector<Sphere> &world, f32 closest_hit, u32 depth)
 #define RAD_FROM_DEG(degrees) ((degrees) * PI32 / 180.0f)
 #define DEG_FROM_RAD(radians) ((radians) * 180.0f / PI32)
 
+struct Triangle
+{
+    vec3 a, b, c;
+
+    Triangle() = default;
+    Triangle(vec3 v0, vec3 v1, vec3 v2) { a = v0; b = v1; c = v2; }
+};
+
+struct hit_triangle_result
+{
+    b32 has_hit;
+    f32 t;
+    vec3 surface_normal;
+    vec3 position;
+    Material material;
+};
+hit_triangle_result RayHitTriangle(Triangle triangle, Ray ray)
+{
+    hit_triangle_result result;
+    vec3 AB = triangle.b - triangle.a;
+    vec3 AC = triangle.c - triangle.a;
+    vec3 dir_cross_AC = CrossProduct(ray.direction, AC);
+    f32 determinant = DotProduct(AB, dir_cross_AC);
+    if ( NearZero(determinant) ) { result.has_hit = 0; return(result); }
+    
+    f32 inverse_determinant = 1.0f / determinant;
+    vec3 ray_from_a = ray.origin - triangle.a;
+    f32 u = DotProduct(ray_from_a, dir_cross_AC) * inverse_determinant;
+    if ( u < 0.0f || u > 1.0f ) { result.has_hit = 0; return(result); }
+
+    vec3 ray_from_a_cross_ab = CrossProduct(ray_from_a, AB);
+    f32 v = DotProduct(ray.direction, ray_from_a_cross_ab) * inverse_determinant;
+    if ( v < 0.0f || (u + v) > 1.0f ) { result.has_hit = 0; return(result); }
+
+    f32 t = DotProduct(AC, ray_from_a_cross_ab) * inverse_determinant;
+    result.t = t;
+    result.position = RayAt(ray, t);
+    result.has_hit = 1;
+    return(result);
+}
+
 int main(void)
 {
     u32 image_width = 400;
@@ -431,6 +481,8 @@ int main(void)
     vec3 pixel_delta_v = viewport_v / (f32)image_height;
     vec3 pixel_upper_left = viewport_upper_left + 0.5f * (pixel_delta_u + pixel_delta_v);
 
+    Triangle test_triangle = { {0.4f, 0.4f, -1.0f}, {-0.4f, 0.4f, -1.0f}, {0.0f, -0.4f, -1.0f} };
+
     for ( u32 x = 0; x < image_width; x++ )
     {
         for ( u32 y = 0; y < image_height; y++ )
@@ -438,11 +490,14 @@ int main(void)
             vec3 pixel_color = vec3(0.0f); u32 sample_count = 16;
             for ( u32 sample_idx = 0; sample_idx < sample_count; sample_idx++)
             {
-                vec3 sample_center = { RandomFloat(-0.5f, 0.5f), RandomFloat(-0.5f, 0.5f), 0.0f };
-                vec3 pixel_center = pixel_upper_left + (((f32)x + sample_center.x) * pixel_delta_u) + (((f32)y + sample_center.y) * pixel_delta_v);
+                vec3 pixel_center = pixel_upper_left + (((f32)x + RandomFloat(-0.5f, 0.5f)) * pixel_delta_u) + (((f32)y + RandomFloat(-0.5f, 0.5f)) * pixel_delta_v);
                 Ray ray = { camera_center, Normalize(pixel_center - camera_center)};
                 u32 max_depth = 8;
                 vec3 surface_color = ShootRay(ray, world, FLT_MAX, max_depth);
+
+                hit_triangle_result intersect_tri = RayHitTriangle(test_triangle, ray);
+                if ( intersect_tri.has_hit == 1 ) { surface_color = black_color; }
+
                 pixel_color += surface_color;
             }
             pixel_color /= (f32)sample_count;
