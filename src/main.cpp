@@ -431,6 +431,7 @@ struct hit_triangle_result
 {
     b32 has_hit;
     f32 t;
+    f32 u, v, w;
     vec3 surface_normal;
     vec3 position;
     Material material;
@@ -454,9 +455,62 @@ hit_triangle_result RayHitTriangle(Triangle triangle, Ray ray)
     if ( v < 0.0f || (u + v) > 1.0f ) { result.has_hit = 0; return(result); }
 
     f32 t = DotProduct(AC, ray_from_a_cross_ab) * inverse_determinant;
+    if ( t <= HIT_EPSILON ) { result.has_hit = 0; return(result); }
     result.t = t;
     result.position = RayAt(ray, t);
     result.has_hit = 1;
+    result.surface_normal = Normalize(CrossProduct(AB, AC));
+    result.u = u;
+    result.v = v;
+    result.w = 1.0f - u - v;
+    return(result);
+}
+
+struct triangle_mesh
+{
+    vec3 *vertices; u32 vertex_count;
+    u32 *indices; u32 index_count;
+
+    triangle_mesh() = default;
+    triangle_mesh(vec3 *verts, u32 vcount, u32 *idxs, u32 icount) { vertices = verts; vertex_count = vcount; indices = idxs; index_count = icount; }
+};
+triangle_mesh MeshFromFile(const char *filename)
+{
+    FILE *f = fopen(filename, "r");
+    ASSERT(f, "cannot open file.");
+    char line[256]; u32 vertex_count = 0; u32 index_count = 0;
+
+    while ( fgets(line, 128, f) != NULL )
+    {
+        if(line[0] == 'v') { vertex_count++; }
+        else if(line[0] == 'f') { index_count += 3; }
+    }
+
+    fseek(f, 0, SEEK_SET);
+    vec3 *vertices = (vec3*)malloc((vertex_count + 1) * sizeof(vec3));
+    u32 *indices = (u32*)malloc(index_count * sizeof(u32));
+    
+    u32 vidx = 1; u32 fidx = 0;
+    while ( fgets(line, 256, f) != NULL )
+    {
+        if ( line[0] == 'v' )
+        {
+            f32 x, y, z;
+            if(sscanf(line + 1, "%f %f %f", &x, &y, &z) != 3) { printf("error with mesh file vertices.\n"); }
+            vertices[vidx++] = {x, y, z};
+        }
+        else if ( line[0] == 'f' )
+        {
+            u32 a, b, c;
+            if(sscanf(line + 1, "%u %u %u", &a, &b, &c) != 3) { printf("error with mesh file faces.\n"); }
+            indices[fidx++] = a;
+            indices[fidx++] = b;
+            indices[fidx++] = c;
+        }
+    }
+    fclose(f);
+
+    triangle_mesh result = { vertices, vertex_count, indices, index_count };
     return(result);
 }
 
@@ -467,7 +521,7 @@ int main(void)
     u32 image_height = (u32)((f32)image_width / aspect_ratio);
     color *image_data = (color*)malloc(sizeof(color) * image_width * image_height);
     
-    vec3 camera_center = { 0.0f, 0.0f, 0.0f };
+    vec3 camera_center = { 0.0f, 0.0f, 5.0f };
     vec3 camera_direction = { 0.0f, 0.0f, -1.0f };
 
     f32 vertical_field_of_view_rad = RAD_FROM_DEG(90.0f);
@@ -483,20 +537,38 @@ int main(void)
 
     Triangle test_triangle = { {0.4f, 0.4f, -1.0f}, {-0.4f, 0.4f, -1.0f}, {0.0f, -0.4f, -1.0f} };
 
-    for ( u32 x = 0; x < image_width; x++ )
+    triangle_mesh cow_mesh = MeshFromFile("data/cow.obj");
+
+    for ( u32 y = 0; y < image_height; y++ )
     {
-        for ( u32 y = 0; y < image_height; y++ )
+        printf("rendering row: %d.\n", y);
+        for ( u32 x = 0; x < image_width; x++ )
         {
-            vec3 pixel_color = vec3(0.0f); u32 sample_count = 16;
+            vec3 pixel_color = vec3(0.0f); u32 sample_count = 1;
             for ( u32 sample_idx = 0; sample_idx < sample_count; sample_idx++)
             {
                 vec3 pixel_center = pixel_upper_left + (((f32)x + RandomFloat(-0.5f, 0.5f)) * pixel_delta_u) + (((f32)y + RandomFloat(-0.5f, 0.5f)) * pixel_delta_v);
                 Ray ray = { camera_center, Normalize(pixel_center - camera_center)};
                 u32 max_depth = 8;
-                vec3 surface_color = ShootRay(ray, world, FLT_MAX, max_depth);
+                //vec3 surface_color = ShootRay(ray, world, FLT_MAX, max_depth);
+                vec3 surface_color = { 0.9f, 0.2f, 0.7f };
+                hit_triangle_result best_hit;
+                f32 closest_hit = FLT_MAX;
+                for ( u32 i = 0; i < cow_mesh.index_count; i += 3)
+                {
+                    u32 idx0 = cow_mesh.indices[i]; 
+                    u32 idx1 = cow_mesh.indices[i + 1];
+                    u32 idx2 = cow_mesh.indices[i + 2];
 
-                hit_triangle_result intersect_tri = RayHitTriangle(test_triangle, ray);
-                if ( intersect_tri.has_hit == 1 ) { surface_color = black_color; }
+                    Triangle t = { cow_mesh.vertices[idx0], cow_mesh.vertices[idx1], cow_mesh.vertices[idx2] };
+                    hit_triangle_result hit_result = RayHitTriangle(t, ray);
+                    if(hit_result.has_hit && hit_result.t > HIT_EPSILON && hit_result.t < closest_hit)
+                    {
+                        closest_hit = hit_result.t;
+                        best_hit = hit_result;
+                    }
+                }
+                if ( best_hit.has_hit == 1 ) { surface_color = { best_hit.w, best_hit.u, best_hit.v }; }
 
                 pixel_color += surface_color;
             }
