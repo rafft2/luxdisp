@@ -27,6 +27,13 @@ typedef signed int b32;
 #define MINIMUM(a, b) (((a) < (b)) ? (a) : (b))
 #define MAXIMUM(a, b) (((a) > (b)) ? (a) : (b))
 
+#define PI32 3.14159265359f
+#define RAD_FROM_DEG(degrees) ((degrees) * PI32 / 180.0f)
+#define DEG_FROM_RAD(radians) ((radians) * 180.0f / PI32)
+
+#define HIT_EPSILON 1e-5f
+#define OFFSET_EPSILON 1e-4f
+
 struct vec3
 {
     f32 x, y, z;
@@ -172,8 +179,6 @@ color Color(vec3 v)
     return(result);
 }
 
-#define HIT_EPSILON 1e-5f
-#define OFFSET_EPSILON 1e-4f
 struct Ray
 {
     vec3 origin;
@@ -209,51 +214,6 @@ struct Material
     Material(MaterialType t, vec3 a, f32 r) { type = t; albedo = a; roughness = r; refraction_index = 1.0f; }
     Material(MaterialType t, vec3 a, f32 r, f32 ridx) { type = t; albedo = a; roughness = r; refraction_index = ridx; }
 };
-
-struct Sphere
-{
-    vec3 center;
-    f32 radius;
-    Material material;
-
-    Sphere() = default;
-    Sphere(vec3 c, f32 r) { center = c; radius = r; material = { MaterialType_Diffuse, { 0.5f, 0.5f, 0.5f}}; }
-    Sphere(vec3 c, f32 r, Material mat) { center = c; radius = r; material = mat; }
-};
-
-struct hit_sphere_result
-{
-    b32 has_hit;
-    f32 t;
-    vec3 surface_normal;
-    vec3 position;
-    Material material;
-};
-hit_sphere_result RayHitSphere(Sphere sphere, Ray ray)
-{
-    hit_sphere_result result;
-
-    f32 a = DotProduct(ray.direction, ray.direction);
-    f32 b = DotProduct(-2.0f * ray.direction, sphere.center - ray.origin);
-    f32 c = DotProduct(sphere.center - ray.origin, sphere.center - ray.origin) - (sphere.radius * sphere.radius);
-    f32 determinant = (b*b) - (4.0f * a * c);
-    if ( determinant < 0 ) { result.has_hit = 0; return(result); }
-    else
-    {
-        result.has_hit = 1; 
-        f32 t1 = (-b + sqrt(determinant)) / (2.0f * a);
-        f32 t2 = (-b - sqrt(determinant)) / (2.0f * a);
-        f32 t = MINIMUM(t1, t2);
-        if (t <= HIT_EPSILON) { t = MAXIMUM(t1, t2); }
-        if (t <= HIT_EPSILON) { result.has_hit = 0; return(result); }
-
-        result.t = t;
-        result.position = RayAt(ray, result.t);
-        result.surface_normal = Normalize(result.position - sphere.center);
-        result.material = sphere.material;
-        return(result);
-    }
-}
 
 f32 RandomFloat()
 {
@@ -317,7 +277,7 @@ vec3 Reflect(vec3 v, vec3 n)
 
 vec3 Refract(vec3 v, vec3 n, f32 refraction_ratio)
 {
-    f32 cos_theta = std::fmin(DotProduct(-v, n), 1.0f);
+    f32 cos_theta = MINIMUM(DotProduct(-v, n), 1.0f);
     vec3 perp_component = refraction_ratio * (v + cos_theta * n);
     vec3 parallel_component = -std::sqrt(std::fabs(1.0f - LengthSquared(perp_component))) * n;
     vec3 result = perp_component + parallel_component;
@@ -336,133 +296,6 @@ vec3 GammaFromLinear(vec3 linear)
     result.x = GammaFromLinear(linear.x);
     result.y = GammaFromLinear(linear.y);
     result.z = GammaFromLinear(linear.z);
-    return(result);
-}
-
-#include "vector"
-std::vector<Sphere> world =
-{
-    { {0.0f, -100.5f, -1.0f}, 100.0f },
-    { {2.0f, 0.0f, -1.5f}, 0.5f },
-    { {0.0f, 0.0f, -1.0f}, 0.5f, {MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f } },
-    { {0.0f, 0.0f, -1.0f}, 0.35f, {MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f } },
-    { {0.75f, 0.25f, -0.5f}, 0.3f, {MaterialType_Metal, {0.2f, 0.2f, 0.9f}, 1.0f } },
-    { {-1.2f, -0.2f, -1.0f}, 0.45f, {MaterialType_Metal, {0.95f, 0.35f, 0.25f}, 0.5f } },
-};
-
-vec3 sky_color = vec3(0.8f, 0.8f, 1.0f);
-vec3 black_color = vec3(0.0f);
-vec3 white_color = vec3(1.0f);
-vec3 ShootRay(Ray ray, std::vector<Sphere> &world, f32 closest_hit, u32 depth)
-{
-    if(depth <= 0) { return(black_color); }
-    hit_sphere_result best_hit = {};
-    for ( auto &object : world )
-    {
-        hit_sphere_result hit_result = RayHitSphere(object, ray);
-        if(hit_result.has_hit && hit_result.t > HIT_EPSILON && hit_result.t < closest_hit)
-        {
-            closest_hit = hit_result.t;
-            best_hit = hit_result;
-        }
-    }
-
-    if(best_hit.has_hit)
-    {
-        switch ( best_hit.material.type )
-        {
-            case MaterialType_Diffuse:
-            {
-                vec3 scatter_direction = best_hit.surface_normal + RandomUnitVec3();
-                if(NearZero(scatter_direction)) { scatter_direction = best_hit.surface_normal; }
-
-                Ray scatter_ray = { best_hit.position + OFFSET_EPSILON * best_hit.surface_normal, scatter_direction };
-                vec3 surface_shade = best_hit.material.albedo * ShootRay(scatter_ray, world, closest_hit, depth - 1);
-                return(surface_shade);
-            } break;
-
-            case MaterialType_Metal:
-            {
-                vec3 reflected_direction = Normalize(Reflect(ray.direction, best_hit.surface_normal) + best_hit.material.roughness * RandomUnitVec3());
-                if(DotProduct(reflected_direction, best_hit.surface_normal) <= 0) { return(black_color); }
-
-                Ray reflected_ray = { best_hit.position + OFFSET_EPSILON * best_hit.surface_normal, reflected_direction };
-                vec3 surface_shade = best_hit.material.albedo * ShootRay(reflected_ray, world, closest_hit, depth - 1);
-                return(surface_shade);
-            } break;
-
-            case MaterialType_Dielectric:
-            {
-                f32 refraction_ratio = best_hit.material.refraction_index;
-                ray.direction = Normalize(ray.direction);
-                vec3 refracted_direction = Refract(ray.direction, best_hit.surface_normal, refraction_ratio);
-                Ray refracted_ray = { best_hit.position - OFFSET_EPSILON * best_hit.surface_normal, refracted_direction };
-
-                f32 cos_theta = std::fmin(DotProduct(-ray.direction, best_hit.surface_normal), 1.0f);
-                f32 sin_theta = std::sqrt(1.0f - cos_theta*cos_theta);
-                if(refraction_ratio * sin_theta > 1.0f)
-                {
-                    refracted_ray.origin = best_hit.position + OFFSET_EPSILON * best_hit.surface_normal;
-                    refracted_ray.direction = Reflect(ray.direction, best_hit.surface_normal);
-                }
-                vec3 surface_shade = white_color * ShootRay(refracted_ray, world, closest_hit, depth - 1);
-                return(surface_shade);
-            } break;
-
-            default: { ASSERT(0, "invalid code path"); }
-        }
-    }
-    return(sky_color);
-}
-
-#define PI32 3.14159265359f
-#define RAD_FROM_DEG(degrees) ((degrees) * PI32 / 180.0f)
-#define DEG_FROM_RAD(radians) ((radians) * 180.0f / PI32)
-
-struct Triangle
-{
-    vec3 a, b, c;
-
-    Triangle() = default;
-    Triangle(vec3 v0, vec3 v1, vec3 v2) { a = v0; b = v1; c = v2; }
-};
-
-struct hit_triangle_result
-{
-    b32 has_hit;
-    f32 t;
-    f32 u, v, w;
-    vec3 surface_normal;
-    vec3 position;
-    Material material;
-};
-hit_triangle_result RayHitTriangle(Triangle triangle, Ray ray)
-{
-    hit_triangle_result result;
-    vec3 AB = triangle.b - triangle.a;
-    vec3 AC = triangle.c - triangle.a;
-    vec3 dir_cross_AC = CrossProduct(ray.direction, AC);
-    f32 determinant = DotProduct(AB, dir_cross_AC);
-    if ( NearZero(determinant) ) { result.has_hit = 0; return(result); }
-    
-    f32 inverse_determinant = 1.0f / determinant;
-    vec3 ray_from_a = ray.origin - triangle.a;
-    f32 u = DotProduct(ray_from_a, dir_cross_AC) * inverse_determinant;
-    if ( u < 0.0f || u > 1.0f ) { result.has_hit = 0; return(result); }
-
-    vec3 ray_from_a_cross_ab = CrossProduct(ray_from_a, AB);
-    f32 v = DotProduct(ray.direction, ray_from_a_cross_ab) * inverse_determinant;
-    if ( v < 0.0f || (u + v) > 1.0f ) { result.has_hit = 0; return(result); }
-
-    f32 t = DotProduct(AC, ray_from_a_cross_ab) * inverse_determinant;
-    if ( t <= HIT_EPSILON ) { result.has_hit = 0; return(result); }
-    result.t = t;
-    result.position = RayAt(ray, t);
-    result.has_hit = 1;
-    result.surface_normal = Normalize(CrossProduct(AB, AC));
-    result.u = u;
-    result.v = v;
-    result.w = 1.0f - u - v;
     return(result);
 }
 
@@ -514,6 +347,197 @@ triangle_mesh MeshFromFile(const char *filename)
     return(result);
 }
 
+struct Sphere { vec3 center; f32 radius; };
+struct Triangle { vec3 a, b, c; };
+
+enum HittableType : u8
+{
+    HittableType_Sphere = 0,
+    HittableType_Triangle,
+
+    HittableType_Count
+};
+struct HittableThing
+{
+    HittableType type;
+    Material material;
+    union
+    {
+        Sphere sphere;
+        Triangle triangle;
+    };
+};
+
+HittableThing MakeSphere(vec3 center, f32 radius, Material material)
+{
+    HittableThing result;
+    result.type = HittableType_Sphere;
+    result.material = material;
+    result.sphere.center = center;
+    result.sphere.radius = radius;
+    return(result);
+}
+
+HittableThing MakeTriangle(vec3 a, vec3 b, vec3 c, Material material)
+{
+    HittableThing result;
+    result.type = HittableType_Triangle;
+    result.material = material;
+    result.triangle.a = a;
+    result.triangle.b = b;
+    result.triangle.c = c;
+    return(result);
+}
+
+struct HitResult
+{
+    b32 has_hit;
+    f32 t;
+    vec3 position;
+    vec3 normal;
+    Material material;
+};
+
+HitResult RayIntersectSphere(Ray ray, Sphere sphere)
+{
+    HitResult result;
+    f32 a = DotProduct(ray.direction, ray.direction);
+    f32 b = DotProduct(-2.0f * ray.direction, sphere.center - ray.origin);
+    f32 c = DotProduct(sphere.center - ray.origin, sphere.center - ray.origin) - (sphere.radius * sphere.radius);
+    f32 determinant = (b*b) - (4.0f * a * c);
+    if ( determinant < 0 ) { result.has_hit = 0; return(result); }
+    else
+    {
+        f32 t1 = (-b + sqrt(determinant)) / (2.0f * a);
+        f32 t2 = (-b - sqrt(determinant)) / (2.0f * a);
+        f32 t = MINIMUM(t1, t2);
+        if (t <= HIT_EPSILON) { t = MAXIMUM(t1, t2); }
+        if (t <= HIT_EPSILON) { result.has_hit = 0; return(result); }
+        
+        result.has_hit = 1; 
+        result.t = t;
+        result.position = RayAt(ray, result.t);
+        result.normal = Normalize(result.position - sphere.center);
+        return(result);
+    }
+}
+
+HitResult RayIntersectTriangle(Ray ray, Triangle triangle)
+{
+    HitResult result;
+    vec3 AB = triangle.b - triangle.a;
+    vec3 AC = triangle.c - triangle.a;
+    vec3 dir_cross_AC = CrossProduct(ray.direction, AC);
+    f32 determinant = DotProduct(AB, dir_cross_AC);
+    if ( NearZero(determinant) ) { result.has_hit = 0; return(result); }
+    
+    f32 inverse_determinant = 1.0f / determinant;
+    vec3 ray_from_a = ray.origin - triangle.a;
+    f32 u = DotProduct(ray_from_a, dir_cross_AC) * inverse_determinant;
+    if ( u < 0.0f || u > 1.0f ) { result.has_hit = 0; return(result); }
+
+    vec3 ray_from_a_cross_ab = CrossProduct(ray_from_a, AB);
+    f32 v = DotProduct(ray.direction, ray_from_a_cross_ab) * inverse_determinant;
+    if ( v < 0.0f || (u + v) > 1.0f ) { result.has_hit = 0; return(result); }
+
+    f32 t = DotProduct(AC, ray_from_a_cross_ab) * inverse_determinant;
+    if ( t <= HIT_EPSILON ) { result.has_hit = 0; return(result); }
+    result.has_hit = 1;
+    result.t = t;
+    result.position = RayAt(ray, result.t);
+    result.normal = Normalize(CrossProduct(AB, AC));
+    return(result);
+}
+
+HitResult RayIntersectThing(Ray ray, HittableThing thing)
+{
+    HitResult result; result.has_hit = 0;
+    switch ( thing.type )
+    {
+        case ( HittableType_Sphere ):
+        {
+            result = RayIntersectSphere(ray, thing.sphere);
+        } break;
+        case ( HittableType_Triangle ):
+        {
+            result = RayIntersectTriangle(ray, thing.triangle);
+        } break;
+
+        default: { ASSERT(0, "invalid code path"); }
+    }
+    if(result.has_hit == 1) { result.material = thing.material; }
+    return(result);
+}
+
+vec3 sky_color = vec3(0.8f, 0.8f, 1.0f);
+vec3 black_color = vec3(0.0f);
+vec3 white_color = vec3(1.0f);
+
+#define MAX_THINGS_COUNT 4096u
+HittableThing world[MAX_THINGS_COUNT];
+
+vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, f32 closest_hit, u32 depth)
+{
+    if(depth <= 0) { return(black_color); }
+    HitResult best_hit = {};
+    for ( u32 idx = 0; idx < things_count; idx++ )
+    {
+        HitResult hit_result = RayIntersectThing(ray, world[idx]);
+        if(hit_result.has_hit && hit_result.t > HIT_EPSILON && hit_result.t < closest_hit)
+        {
+            closest_hit = hit_result.t;
+            best_hit = hit_result;
+        }
+    }
+
+    if(best_hit.has_hit)
+    {
+        switch ( best_hit.material.type )
+        {
+            case MaterialType_Diffuse:
+            {
+                vec3 scatter_direction = best_hit.normal + RandomUnitVec3();
+                if(NearZero(scatter_direction)) { scatter_direction = best_hit.normal; }
+
+                Ray scatter_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, scatter_direction };
+                vec3 surface_shade = best_hit.material.albedo * ShootRay(scatter_ray, world, things_count, closest_hit, depth - 1);
+                return(surface_shade);
+            } break;
+
+            case MaterialType_Metal:
+            {
+                vec3 reflected_direction = Normalize(Reflect(ray.direction, best_hit.normal) + best_hit.material.roughness * RandomUnitVec3());
+                if(DotProduct(reflected_direction, best_hit.normal) <= 0) { return(black_color); }
+
+                Ray reflected_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, reflected_direction };
+                vec3 surface_shade = best_hit.material.albedo * ShootRay(reflected_ray, world, things_count, closest_hit, depth - 1);
+                return(surface_shade);
+            } break;
+
+            case MaterialType_Dielectric:
+            {
+                f32 refraction_ratio = best_hit.material.refraction_index;
+                ray.direction = Normalize(ray.direction);
+                vec3 refracted_direction = Refract(ray.direction, best_hit.normal, refraction_ratio);
+                Ray refracted_ray = { best_hit.position - OFFSET_EPSILON * best_hit.normal, refracted_direction };
+
+                f32 cos_theta = MINIMUM(DotProduct(-ray.direction, best_hit.normal), 1.0f);
+                f32 sin_theta = std::sqrt(1.0f - cos_theta*cos_theta);
+                if(refraction_ratio * sin_theta > 1.0f)
+                {
+                    refracted_ray.origin = best_hit.position + OFFSET_EPSILON * best_hit.normal;
+                    refracted_ray.direction = Reflect(ray.direction, best_hit.normal);
+                }
+                vec3 surface_shade = white_color * ShootRay(refracted_ray, world, things_count, closest_hit, depth - 1);
+                return(surface_shade);
+            } break;
+
+            default: { ASSERT(0, "invalid code path"); }
+        }
+    }
+    return(sky_color);
+}
+
 int main(void)
 {
     u32 image_width = 400;
@@ -521,7 +545,7 @@ int main(void)
     u32 image_height = (u32)((f32)image_width / aspect_ratio);
     color *image_data = (color*)malloc(sizeof(color) * image_width * image_height);
     
-    vec3 camera_center = { 0.0f, 0.0f, 5.0f };
+    vec3 camera_center = { 0.0f, 0.0f, 0.0f };
     vec3 camera_direction = { 0.0f, 0.0f, -1.0f };
 
     f32 vertical_field_of_view_rad = RAD_FROM_DEG(90.0f);
@@ -535,22 +559,33 @@ int main(void)
     vec3 pixel_delta_v = viewport_v / (f32)image_height;
     vec3 pixel_upper_left = viewport_upper_left + 0.5f * (pixel_delta_u + pixel_delta_v);
 
-    Triangle test_triangle = { {0.4f, 0.4f, -1.0f}, {-0.4f, 0.4f, -1.0f}, {0.0f, -0.4f, -1.0f} };
-
-    triangle_mesh cow_mesh = MeshFromFile("data/cow.obj");
+    Material gray_material = { MaterialType_Diffuse, {0.4f} };
+    Material black_material = { MaterialType_Diffuse, black_color };
+    world[0] = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, gray_material );
+    world[1] = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, gray_material );
+    world[2] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f } );
+    world[3] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.35f, { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f } );
+    world[4] = MakeSphere( { 0.75f, 0.25f, -0.5f }, 0.3f, { MaterialType_Metal, {0.2f, 0.2f, 0.9f}, 1.0f } );
+    world[5] = MakeSphere( { -1.2f, -0.2f, -1.0f }, 0.45f, { MaterialType_Metal, {0.95f, 0.35f, 0.25f}, 0.5f } );
+    world[6] = MakeTriangle( {0.4f, 0.7f, -1.0f}, {-0.4f, 0.7f, -1.0f}, {0.0f, 0.0f, -1.0f}, black_material);
+    //triangle_mesh cow_mesh = MeshFromFile("data/cow.obj");
+    u32 things_count = 7;
 
     for ( u32 y = 0; y < image_height; y++ )
     {
-        printf("rendering row: %d.\n", y);
+        if ( y % 20 == 0 ) { printf("rendering row: %d.\n", y); }
         for ( u32 x = 0; x < image_width; x++ )
         {
-            vec3 pixel_color = vec3(0.0f); u32 sample_count = 1;
+            vec3 pixel_color = vec3(0.0f); u32 sample_count = 16;
             for ( u32 sample_idx = 0; sample_idx < sample_count; sample_idx++)
             {
                 vec3 pixel_center = pixel_upper_left + (((f32)x + RandomFloat(-0.5f, 0.5f)) * pixel_delta_u) + (((f32)y + RandomFloat(-0.5f, 0.5f)) * pixel_delta_v);
                 Ray ray = { camera_center, Normalize(pixel_center - camera_center)};
                 u32 max_depth = 8;
-                //vec3 surface_color = ShootRay(ray, world, FLT_MAX, max_depth);
+                #if 1
+                vec3 surface_color = ShootRay(ray, world, things_count, FLT_MAX, max_depth);
+                #else
+                sample_count = 1
                 vec3 surface_color = { 0.9f, 0.2f, 0.7f };
                 hit_triangle_result best_hit;
                 f32 closest_hit = FLT_MAX;
@@ -569,7 +604,7 @@ int main(void)
                     }
                 }
                 if ( best_hit.has_hit == 1 ) { surface_color = { best_hit.w, best_hit.u, best_hit.v }; }
-
+                #endif
                 pixel_color += surface_color;
             }
             pixel_color /= (f32)sample_count;
