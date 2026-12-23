@@ -388,6 +388,14 @@ HittableThing MakeTriangle(vec3 a, vec3 b, vec3 c, Material material)
     result.triangle.c = c;
     return(result);
 }
+HittableThing MakeTriangle(Triangle triangle, Material material)
+{
+    HittableThing result;
+    result.type = HittableType_Triangle;
+    result.material = material;
+    result.triangle = triangle;
+    return(result);
+}
 
 struct HitResult
 {
@@ -472,8 +480,9 @@ HitResult RayIntersectThing(Ray ray, HittableThing thing)
 vec3 sky_color = vec3(0.8f, 0.8f, 1.0f);
 vec3 black_color = vec3(0.0f);
 vec3 white_color = vec3(1.0f);
+vec3 red_color = vec3(1.0f, 0.0f, 0.0f);
 
-#define MAX_THINGS_COUNT 4096u
+#define MAX_THINGS_COUNT 8192u
 HittableThing world[MAX_THINGS_COUNT];
 
 vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, f32 closest_hit, u32 depth)
@@ -561,6 +570,7 @@ int main(void)
 
     Material gray_material = { MaterialType_Diffuse, {0.4f} };
     Material black_material = { MaterialType_Diffuse, black_color };
+    Material red_material = { MaterialType_Metal, red_color, 0.2f };
     world[0] = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, gray_material );
     world[1] = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, gray_material );
     world[2] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f } );
@@ -568,43 +578,31 @@ int main(void)
     world[4] = MakeSphere( { 0.75f, 0.25f, -0.5f }, 0.3f, { MaterialType_Metal, {0.2f, 0.2f, 0.9f}, 1.0f } );
     world[5] = MakeSphere( { -1.2f, -0.2f, -1.0f }, 0.45f, { MaterialType_Metal, {0.95f, 0.35f, 0.25f}, 0.5f } );
     world[6] = MakeTriangle( {0.4f, 0.7f, -1.0f}, {-0.4f, 0.7f, -1.0f}, {0.0f, 0.0f, -1.0f}, black_material);
-    //triangle_mesh cow_mesh = MeshFromFile("data/cow.obj");
     u32 things_count = 7;
+
+    triangle_mesh cow_mesh = MeshFromFile("data/cow.obj");
+    for ( u32 i = 0; i < cow_mesh.index_count; i += 3 )
+    {
+        u32 idx0 = cow_mesh.indices[i]; 
+        u32 idx1 = cow_mesh.indices[i + 1];
+        u32 idx2 = cow_mesh.indices[i + 2];
+
+        Triangle t = { cow_mesh.vertices[idx0], cow_mesh.vertices[idx1], cow_mesh.vertices[idx2] };
+        world[things_count++] = MakeTriangle(t, red_material);
+    }
 
     for ( u32 y = 0; y < image_height; y++ )
     {
         if ( y % 20 == 0 ) { printf("rendering row: %d.\n", y); }
         for ( u32 x = 0; x < image_width; x++ )
         {
-            vec3 pixel_color = vec3(0.0f); u32 sample_count = 16;
-            for ( u32 sample_idx = 0; sample_idx < sample_count; sample_idx++)
+            vec3 pixel_color = vec3(0.0f); u32 sample_count = 1;
+            for ( u32 sample_idx = 0; sample_idx < sample_count; sample_idx++ )
             {
                 vec3 pixel_center = pixel_upper_left + (((f32)x + RandomFloat(-0.5f, 0.5f)) * pixel_delta_u) + (((f32)y + RandomFloat(-0.5f, 0.5f)) * pixel_delta_v);
                 Ray ray = { camera_center, Normalize(pixel_center - camera_center)};
                 u32 max_depth = 8;
-                #if 1
                 vec3 surface_color = ShootRay(ray, world, things_count, FLT_MAX, max_depth);
-                #else
-                sample_count = 1
-                vec3 surface_color = { 0.9f, 0.2f, 0.7f };
-                hit_triangle_result best_hit;
-                f32 closest_hit = FLT_MAX;
-                for ( u32 i = 0; i < cow_mesh.index_count; i += 3)
-                {
-                    u32 idx0 = cow_mesh.indices[i]; 
-                    u32 idx1 = cow_mesh.indices[i + 1];
-                    u32 idx2 = cow_mesh.indices[i + 2];
-
-                    Triangle t = { cow_mesh.vertices[idx0], cow_mesh.vertices[idx1], cow_mesh.vertices[idx2] };
-                    hit_triangle_result hit_result = RayHitTriangle(t, ray);
-                    if(hit_result.has_hit && hit_result.t > HIT_EPSILON && hit_result.t < closest_hit)
-                    {
-                        closest_hit = hit_result.t;
-                        best_hit = hit_result;
-                    }
-                }
-                if ( best_hit.has_hit == 1 ) { surface_color = { best_hit.w, best_hit.u, best_hit.v }; }
-                #endif
                 pixel_color += surface_color;
             }
             pixel_color /= (f32)sample_count;
