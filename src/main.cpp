@@ -214,6 +214,13 @@ struct Material
     Material(MaterialType t, vec3 a, f32 r) { type = t; albedo = a; roughness = r; refraction_index = 1.0f; }
     Material(MaterialType t, vec3 a, f32 r, f32 ridx) { type = t; albedo = a; roughness = r; refraction_index = ridx; }
 };
+vec3 sky_color = vec3(0.8f, 0.8f, 1.0f);
+vec3 black_color = vec3(0.0f);
+vec3 white_color = vec3(1.0f);
+vec3 red_color = vec3(1.0f, 0.0f, 0.0f);
+Material gray_material = { MaterialType_Diffuse, {0.4f} };
+Material black_material = { MaterialType_Diffuse, black_color };
+Material red_material = { MaterialType_Metal, red_color, 0.2f };
 
 f32 RandomFloat()
 {
@@ -299,13 +306,77 @@ vec3 GammaFromLinear(vec3 linear)
     return(result);
 }
 
+struct Sphere { vec3 center; f32 radius; };
+struct Triangle { vec3 a, b, c; };
+struct Box { vec3 min_corner, max_corner; };
+
+enum HittableType : u8
+{
+    HittableType_Sphere = 0,
+    HittableType_Triangle,
+    HittableType_Box,
+
+    HittableType_Count
+};
+struct HittableThing
+{
+    HittableType type;
+    Material material;
+    union
+    {
+        Sphere sphere;
+        Triangle triangle;
+        Box box;
+    };
+};
+
+HittableThing MakeSphere(vec3 center, f32 radius, Material material)
+{
+    HittableThing result;
+    result.type = HittableType_Sphere;
+    result.material = material;
+    result.sphere.center = center;
+    result.sphere.radius = radius;
+    return(result);
+}
+
+HittableThing MakeTriangle(vec3 a, vec3 b, vec3 c, Material material)
+{
+    HittableThing result;
+    result.type = HittableType_Triangle;
+    result.material = material;
+    result.triangle.a = a;
+    result.triangle.b = b;
+    result.triangle.c = c;
+    return(result);
+}
+HittableThing MakeTriangle(Triangle triangle, Material material)
+{
+    HittableThing result;
+    result.type = HittableType_Triangle;
+    result.material = material;
+    result.triangle = triangle;
+    return(result);
+}
+
+HittableThing MakeBox(vec3 min_corner, vec3 max_corner, Material material)
+{
+    HittableThing result;
+    result.type = HittableType_Box;
+    result.material = material;
+    result.box.min_corner = min_corner;
+    result.box.max_corner = max_corner;
+    return(result);
+}
+
 struct triangle_mesh
 {
     vec3 *vertices; u32 vertex_count;
     u32 *indices; u32 index_count;
+    HittableThing bounding_box;
 
     triangle_mesh() = default;
-    triangle_mesh(vec3 *verts, u32 vcount, u32 *idxs, u32 icount) { vertices = verts; vertex_count = vcount; indices = idxs; index_count = icount; }
+    triangle_mesh(vec3 *verts, u32 vcount, u32 *idxs, u32 icount, HittableThing bbox) { vertices = verts; vertex_count = vcount; indices = idxs; index_count = icount; bounding_box = bbox;}
 };
 triangle_mesh MeshFromFile(const char *filename)
 {
@@ -343,57 +414,21 @@ triangle_mesh MeshFromFile(const char *filename)
     }
     fclose(f);
 
-    triangle_mesh result = { vertices, vertex_count, indices, index_count };
-    return(result);
-}
-
-struct Sphere { vec3 center; f32 radius; };
-struct Triangle { vec3 a, b, c; };
-
-enum HittableType : u8
-{
-    HittableType_Sphere = 0,
-    HittableType_Triangle,
-
-    HittableType_Count
-};
-struct HittableThing
-{
-    HittableType type;
-    Material material;
-    union
+    vec3 min_corner = vertices[0];
+    vec3 max_corner = vertices[0];
+    for ( u32 i = 0; i < vertex_count; i++ )
     {
-        Sphere sphere;
-        Triangle triangle;
-    };
-};
+        min_corner.x = MINIMUM(min_corner.x, vertices[i].x);
+        min_corner.y = MINIMUM(min_corner.y, vertices[i].y);
+        min_corner.z = MINIMUM(min_corner.z, vertices[i].z);
 
-HittableThing MakeSphere(vec3 center, f32 radius, Material material)
-{
-    HittableThing result;
-    result.type = HittableType_Sphere;
-    result.material = material;
-    result.sphere.center = center;
-    result.sphere.radius = radius;
-    return(result);
-}
+        max_corner.x = MAXIMUM(max_corner.x, vertices[i].x);
+        max_corner.y = MAXIMUM(max_corner.y, vertices[i].y);
+        max_corner.z = MAXIMUM(max_corner.z, vertices[i].z);
+    }
+    HittableThing bounding_box = MakeBox(min_corner, max_corner, black_material);
 
-HittableThing MakeTriangle(vec3 a, vec3 b, vec3 c, Material material)
-{
-    HittableThing result;
-    result.type = HittableType_Triangle;
-    result.material = material;
-    result.triangle.a = a;
-    result.triangle.b = b;
-    result.triangle.c = c;
-    return(result);
-}
-HittableThing MakeTriangle(Triangle triangle, Material material)
-{
-    HittableThing result;
-    result.type = HittableType_Triangle;
-    result.material = material;
-    result.triangle = triangle;
+    triangle_mesh result = { vertices, vertex_count, indices, index_count, bounding_box };
     return(result);
 }
 
@@ -457,6 +492,49 @@ HitResult RayIntersectTriangle(Ray ray, Triangle triangle)
     return(result);
 }
 
+HitResult RayIntersectBox(Ray ray, Box box)
+{
+    HitResult result;
+    f32 t_min_x = (box.min_corner.x - ray.origin.x) / ray.direction.x;
+    f32 t_max_x = (box.max_corner.x - ray.origin.x) / ray.direction.x;
+    if ( t_min_x > t_max_x )
+    {
+        f32 tmp = t_min_x;
+        t_min_x = t_max_x;
+        t_max_x = tmp;
+    }
+
+    f32 t_min_y = (box.min_corner.y - ray.origin.y) / ray.direction.y;
+    f32 t_max_y = (box.max_corner.y - ray.origin.y) / ray.direction.y;
+    if ( t_min_y > t_max_y )
+    {
+        f32 tmp = t_min_y;
+        t_min_y = t_max_y;
+        t_max_y = tmp;
+    }
+    if ( (t_min_x > t_max_y) || (t_min_y > t_max_x) ) { result.has_hit = 0; return(result); }
+    if ( t_min_y > t_min_x ) { t_min_x = t_min_y; }
+    if ( t_max_y < t_max_x ) { t_max_x = t_max_y; }
+
+    f32 t_min_z = (box.min_corner.z - ray.origin.z) / ray.direction.z;
+    f32 t_max_z = (box.max_corner.z - ray.origin.z) / ray.direction.z;
+    if ( t_min_z > t_max_z )
+    {
+        f32 tmp = t_min_z;
+        t_min_z = t_max_z;
+        t_max_z = tmp;
+    }
+    if ( (t_min_x > t_max_z) || (t_min_z > t_max_x) ) { result.has_hit = 0; return(result); }
+    if ( t_min_z > t_min_x ) { t_min_x = t_min_z; }
+    if ( t_max_z < t_max_x ) { t_max_x = t_max_z; }
+
+    if (t_max_x < HIT_EPSILON ) { result.has_hit = 0; return(result); }
+    result.has_hit = 1;
+    result.t = t_min_x;
+    result.position = RayAt(ray, t_min_x);
+    return(result);
+}
+
 HitResult RayIntersectThing(Ray ray, HittableThing thing)
 {
     HitResult result; result.has_hit = 0;
@@ -470,17 +548,16 @@ HitResult RayIntersectThing(Ray ray, HittableThing thing)
         {
             result = RayIntersectTriangle(ray, thing.triangle);
         } break;
+        case ( HittableType_Box ):
+        {
+            result = RayIntersectBox(ray, thing.box);
+        } break;
 
         default: { ASSERT(0, "invalid code path"); }
     }
     if(result.has_hit == 1) { result.material = thing.material; }
     return(result);
 }
-
-vec3 sky_color = vec3(0.8f, 0.8f, 1.0f);
-vec3 black_color = vec3(0.0f);
-vec3 white_color = vec3(1.0f);
-vec3 red_color = vec3(1.0f, 0.0f, 0.0f);
 
 #define MAX_THINGS_COUNT 8192u
 HittableThing world[MAX_THINGS_COUNT];
@@ -567,10 +644,6 @@ int main(void)
     vec3 pixel_delta_u = viewport_u / (f32)image_width;
     vec3 pixel_delta_v = viewport_v / (f32)image_height;
     vec3 pixel_upper_left = viewport_upper_left + 0.5f * (pixel_delta_u + pixel_delta_v);
-
-    Material gray_material = { MaterialType_Diffuse, {0.4f} };
-    Material black_material = { MaterialType_Diffuse, black_color };
-    Material red_material = { MaterialType_Metal, red_color, 0.2f };
     world[0] = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, gray_material );
     world[1] = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, gray_material );
     world[2] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f } );
