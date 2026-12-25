@@ -218,9 +218,7 @@ vec3 sky_color = vec3(0.8f, 0.8f, 1.0f);
 vec3 black_color = vec3(0.0f);
 vec3 white_color = vec3(1.0f);
 vec3 red_color = vec3(1.0f, 0.0f, 0.0f);
-Material gray_material = { MaterialType_Diffuse, {0.4f} };
-Material black_material = { MaterialType_Diffuse, black_color };
-Material red_material = { MaterialType_Metal, red_color, 0.2f };
+Material materials[16];
 
 f32 RandomFloat()
 {
@@ -426,7 +424,7 @@ triangle_mesh MeshFromFile(const char *filename)
         max_corner.y = MAXIMUM(max_corner.y, vertices[i].y);
         max_corner.z = MAXIMUM(max_corner.z, vertices[i].z);
     }
-    HittableThing bounding_box = MakeBox(min_corner, max_corner, black_material);
+    HittableThing bounding_box = MakeBox(min_corner, max_corner, materials[1]);
 
     triangle_mesh result = { vertices, vertex_count, indices, index_count, bounding_box };
     return(result);
@@ -644,13 +642,19 @@ int main(void)
     vec3 pixel_delta_u = viewport_u / (f32)image_width;
     vec3 pixel_delta_v = viewport_v / (f32)image_height;
     vec3 pixel_upper_left = viewport_upper_left + 0.5f * (pixel_delta_u + pixel_delta_v);
-    world[0] = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, gray_material );
-    world[1] = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, gray_material );
+
+    // TODO: Change material to material_id in hit result
+    materials[0] = { MaterialType_Diffuse, {0.4f} };
+    materials[1] = { MaterialType_Diffuse, black_color };
+    materials[2] = { MaterialType_Metal, red_color, 0.2f };
+
+    world[0] = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, materials[0] );
+    world[1] = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, materials[0] );
     world[2] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f } );
     world[3] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.35f, { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f } );
     world[4] = MakeSphere( { 0.75f, 0.25f, -0.5f }, 0.3f, { MaterialType_Metal, {0.2f, 0.2f, 0.9f}, 1.0f } );
     world[5] = MakeSphere( { -1.2f, -0.2f, -1.0f }, 0.45f, { MaterialType_Metal, {0.95f, 0.35f, 0.25f}, 0.5f } );
-    world[6] = MakeTriangle( {0.4f, 0.7f, -1.0f}, {-0.4f, 0.7f, -1.0f}, {0.0f, 0.0f, -1.0f}, black_material);
+    world[6] = MakeTriangle( {0.4f, 0.7f, -1.0f}, {-0.4f, 0.7f, -1.0f}, {0.0f, 0.0f, -1.0f}, materials[1]);
     u32 things_count = 7;
 
     triangle_mesh cow_mesh = MeshFromFile("data/cow.obj");
@@ -661,7 +665,7 @@ int main(void)
         u32 idx2 = cow_mesh.indices[i + 2];
 
         Triangle t = { cow_mesh.vertices[idx0], cow_mesh.vertices[idx1], cow_mesh.vertices[idx2] };
-        world[things_count++] = MakeTriangle(t, red_material);
+        world[things_count++] = MakeTriangle(t, materials[2]);
     }
 
     for ( u32 y = 0; y < image_height; y++ )
