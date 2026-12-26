@@ -584,7 +584,7 @@ vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, 
                 if(NearZero(scatter_direction)) { scatter_direction = best_hit.normal; }
 
                 Ray scatter_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, scatter_direction };
-                vec3 surface_shade = best_hit.material.albedo * ShootRay(scatter_ray, world, things_count, closest_hit, depth - 1);
+                vec3 surface_shade = best_hit.material.albedo * ShootRay(scatter_ray, world, things_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -594,7 +594,7 @@ vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, 
                 if(DotProduct(reflected_direction, best_hit.normal) <= 0) { return(black_color); }
 
                 Ray reflected_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, reflected_direction };
-                vec3 surface_shade = best_hit.material.albedo * ShootRay(reflected_ray, world, things_count, closest_hit, depth - 1);
+                vec3 surface_shade = best_hit.material.albedo * ShootRay(reflected_ray, world, things_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -612,7 +612,7 @@ vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, 
                     refracted_ray.origin = best_hit.position + OFFSET_EPSILON * best_hit.normal;
                     refracted_ray.direction = Reflect(ray.direction, best_hit.normal);
                 }
-                vec3 surface_shade = white_color * ShootRay(refracted_ray, world, things_count, closest_hit, depth - 1);
+                vec3 surface_shade = white_color * ShootRay(refracted_ray, world, things_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -665,7 +665,7 @@ int main(void)
         u32 idx2 = cow_mesh.indices[i + 2];
 
         Triangle t = { cow_mesh.vertices[idx0], cow_mesh.vertices[idx1], cow_mesh.vertices[idx2] };
-        world[things_count++] = MakeTriangle(t, materials[2]);
+        //world[things_count++] = MakeTriangle(t, materials[2]);
     }
 
     for ( u32 y = 0; y < image_height; y++ )
@@ -673,7 +673,7 @@ int main(void)
         if ( y % 20 == 0 ) { printf("rendering row: %d.\n", y); }
         for ( u32 x = 0; x < image_width; x++ )
         {
-            vec3 pixel_color = vec3(0.0f); u32 sample_count = 1;
+            vec3 pixel_color = vec3(0.0f); u32 sample_count = 16;
             for ( u32 sample_idx = 0; sample_idx < sample_count; sample_idx++ )
             {
                 vec3 pixel_center = pixel_upper_left + (((f32)x + RandomFloat(-0.5f, 0.5f)) * pixel_delta_u) + (((f32)y + RandomFloat(-0.5f, 0.5f)) * pixel_delta_v);
