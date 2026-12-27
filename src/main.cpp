@@ -415,10 +415,31 @@ TriangleMesh MakeMeshFromFile(const char *filename)
 
 struct SceneNode
 {
+    Box bounding_box;
     HittableThing *things; u32 things_count;
-
-    HittableThing bounding_box;
 };
+
+vec3 vec_min_inf = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+vec3 vec_max_inf = { FLT_MAX, FLT_MAX, FLT_MAX };
+SceneNode MakeSceneNode(u32 capacity)
+{
+    SceneNode result;
+    result.bounding_box = { vec_max_inf, vec_min_inf };
+    result.things_count = 0;
+    result.things = (HittableThing*)malloc(sizeof(HittableThing) * capacity);
+    return(result);
+}
+
+void PushSphereToNode(SceneNode *node, HittableThing thing)
+{
+    node->things[node->things_count++] = thing;
+    node->bounding_box.min_corner.x = MINIMUM(node->bounding_box.min_corner.x, thing.sphere.center.x - thing.sphere.radius);
+    node->bounding_box.min_corner.y = MINIMUM(node->bounding_box.min_corner.y, thing.sphere.center.y - thing.sphere.radius);
+    node->bounding_box.min_corner.z = MINIMUM(node->bounding_box.min_corner.z, thing.sphere.center.z - thing.sphere.radius);
+    node->bounding_box.max_corner.x = MAXIMUM(node->bounding_box.max_corner.x, thing.sphere.center.x + thing.sphere.radius);
+    node->bounding_box.max_corner.y = MAXIMUM(node->bounding_box.max_corner.y, thing.sphere.center.y + thing.sphere.radius);
+    node->bounding_box.max_corner.z = MAXIMUM(node->bounding_box.max_corner.z, thing.sphere.center.z + thing.sphere.radius);
+}
 
 SceneNode MakeSceneNode(TriangleMesh mesh)
 {
@@ -434,7 +455,7 @@ SceneNode MakeSceneNode(TriangleMesh mesh)
         max_corner.y = MAXIMUM(max_corner.y, mesh.vertices[i].y);
         max_corner.z = MAXIMUM(max_corner.z, mesh.vertices[i].z);
     }
-    HittableThing bounding_box = MakeBox(min_corner, max_corner, 0);
+    Box bounding_box = { min_corner, max_corner };
     u32 count = mesh.index_count / 3;
     HittableThing *things = (HittableThing*)malloc(sizeof(HittableThing) * count);
     u32 things_count = 0;
@@ -448,7 +469,7 @@ SceneNode MakeSceneNode(TriangleMesh mesh)
         things[things_count++] = MakeTriangle(t, 0);
     }
     
-    SceneNode result = {things, things_count, bounding_box};
+    SceneNode result = { bounding_box, things, things_count };
     return(result);
 }
 
@@ -580,19 +601,32 @@ HitResult RayIntersectThing(Ray ray, HittableThing thing)
 }
 
 #define MAX_THINGS_COUNT 8192u
-HittableThing world[MAX_THINGS_COUNT];
-
-vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, f32 closest_hit, u32 depth)
+// TODO: Build an actual acceleration structure then:
+//      ray intersect root
+//          if miss, continue
+//          if hit internal node, push every children
+//          if hit leaf, hit every HittableThing inside with RayIntersectThing
+//              return best HitResult
+//                  
+vec3 ShootRay(Ray ray, SceneNode world[MAX_THINGS_COUNT], u32 node_count, f32 closest_hit, u32 depth)
 {
     if(depth <= 0) { return(black_color); }
     HitResult best_hit = {};
-    for ( u32 idx = 0; idx < things_count; idx++ )
+    for ( u32 idx = 0; idx < node_count; idx++ )
     {
-        HitResult hit_result = RayIntersectThing(ray, world[idx]);
-        if(hit_result.has_hit && hit_result.t > HIT_EPSILON && hit_result.t < closest_hit)
+        HitResult hit_bbox = RayIntersectBox(ray, world[idx].bounding_box);
+        if ( hit_bbox.has_hit == 0 ) { continue; }
+        else
         {
-            closest_hit = hit_result.t;
-            best_hit = hit_result;
+            for ( u32 thing_idx = 0; thing_idx < world[idx].things_count; thing_idx++ )
+            {
+                HitResult hit_result = RayIntersectThing(ray, world[idx].things[thing_idx]);
+                if(hit_result.has_hit && hit_result.t > HIT_EPSILON && hit_result.t < closest_hit)
+                {
+                    closest_hit = hit_result.t;
+                    best_hit = hit_result;
+                }
+            }
         }
     }
 
@@ -606,7 +640,7 @@ vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, 
                 if(NearZero(scatter_direction)) { scatter_direction = best_hit.normal; }
 
                 Ray scatter_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, scatter_direction };
-                vec3 surface_shade = materials[best_hit.material_idx].albedo * ShootRay(scatter_ray, world, things_count, FLT_MAX, depth - 1);
+                vec3 surface_shade = materials[best_hit.material_idx].albedo * ShootRay(scatter_ray, world, node_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -616,7 +650,7 @@ vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, 
                 if(DotProduct(reflected_direction, best_hit.normal) <= 0) { return(black_color); }
 
                 Ray reflected_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, reflected_direction };
-                vec3 surface_shade = materials[best_hit.material_idx].albedo * ShootRay(reflected_ray, world, things_count, FLT_MAX, depth - 1);
+                vec3 surface_shade = materials[best_hit.material_idx].albedo * ShootRay(reflected_ray, world, node_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -634,7 +668,7 @@ vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, 
                     refracted_ray.origin = best_hit.position + OFFSET_EPSILON * best_hit.normal;
                     refracted_ray.direction = Reflect(ray.direction, best_hit.normal);
                 }
-                vec3 surface_shade = white_color * ShootRay(refracted_ray, world, things_count, FLT_MAX, depth - 1);
+                vec3 surface_shade = white_color * ShootRay(refracted_ray, world, node_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -651,7 +685,7 @@ int main(void)
     u32 image_height = (u32)((f32)image_width / aspect_ratio);
     color *image_data = (color*)malloc(sizeof(color) * image_width * image_height);
     
-    vec3 camera_center = { 0.0f, 0.0f, 0.0f };
+    vec3 camera_center = { 0.0f, 0.0f, 5.0f };
     vec3 camera_direction = { 0.0f, 0.0f, -1.0f };
 
     f32 vertical_field_of_view_rad = RAD_FROM_DEG(90.0f);
@@ -673,24 +707,26 @@ int main(void)
     materials[5] = { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f };
     materials[6] = { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f };
 
-    world[0] = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, 0 );
-    world[1] = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, 0 );
-    world[2] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, 6 );
-    world[3] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.35f, 5 );
-    world[4] = MakeSphere( { 0.75f, 0.25f, -0.5f }, 0.3f, 4 );
-    world[5] = MakeSphere( { -1.2f, -0.2f, -1.0f }, 0.45f, 3 );
-    world[6] = MakeTriangle( {0.4f, 0.7f, -1.0f}, {-0.4f, 0.7f, -1.0f}, {0.0f, 0.0f, -1.0f}, 1);
-    u32 things_count = 7;
+    HittableThing s0 = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, 0 );
+    HittableThing s1 = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, 0 );
+    HittableThing s2 = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, 6 );
+    HittableThing s3 = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.35f, 5 );
+    HittableThing s4 = MakeSphere( { 0.75f, 0.25f, -0.5f }, 0.3f, 4 );
+    HittableThing s5 = MakeSphere( { -1.2f, -0.2f, -1.0f }, 0.45f, 3 );
     
+    SceneNode world[MAX_THINGS_COUNT];
+    u32 node_count = 0;
+    world[node_count++] = MakeSceneNode(32);
+    PushSphereToNode(&world[0], s0);
+    PushSphereToNode(&world[0], s1);
+    PushSphereToNode(&world[0], s2);
+    PushSphereToNode(&world[0], s3);
+    PushSphereToNode(&world[0], s4);
+    PushSphereToNode(&world[0], s5);
+
     TriangleMesh cow_mesh = MakeMeshFromFile("data/cow.obj");
-    // TODO: Build an actual acceleration structure then:
-    //      ray intersect root
-    //          if miss, continue
-    //          if hit internal node, push every children
-    //          if hit leaf, hit every HittableThing inside with RayIntersectThing
-    //              return best HitResult
-    //                  
     SceneNode cow_node = MakeSceneNode(cow_mesh);
+    world[node_count++] = cow_node;
 
     for ( u32 y = 0; y < image_height; y++ )
     {
@@ -703,7 +739,7 @@ int main(void)
                 vec3 pixel_center = pixel_upper_left + (((f32)x + RandomFloat(-0.5f, 0.5f)) * pixel_delta_u) + (((f32)y + RandomFloat(-0.5f, 0.5f)) * pixel_delta_v);
                 Ray ray = { camera_center, Normalize(pixel_center - camera_center)};
                 u32 max_depth = 8;
-                vec3 surface_color = ShootRay(ray, world, things_count, FLT_MAX, max_depth);
+                vec3 surface_color = ShootRay(ray, world, node_count, FLT_MAX, max_depth);
                 pixel_color += surface_color;
             }
             pixel_color /= (f32)sample_count;
