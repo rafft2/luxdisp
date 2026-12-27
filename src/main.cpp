@@ -179,6 +179,21 @@ color Color(vec3 v)
     return(result);
 }
 
+f32 GammaFromLinear(f32 linear)
+{
+    f32 result = linear > 0 ? sqrt(linear) : 0;
+    return(result);
+}
+
+vec3 GammaFromLinear(vec3 linear)
+{
+    vec3 result;
+    result.x = GammaFromLinear(linear.x);
+    result.y = GammaFromLinear(linear.y);
+    result.z = GammaFromLinear(linear.z);
+    return(result);
+}
+
 struct Ray
 {
     vec3 origin;
@@ -216,8 +231,6 @@ struct Material
 };
 vec3 sky_color = vec3(0.8f, 0.8f, 1.0f);
 vec3 black_color = vec3(0.0f);
-vec3 white_color = vec3(1.0f);
-vec3 red_color = vec3(1.0f, 0.0f, 0.0f);
 Material materials[16];
 
 f32 RandomFloat()
@@ -289,25 +302,6 @@ vec3 Refract(vec3 v, vec3 n, f32 refraction_ratio)
     return(result);
 }
 
-f32 GammaFromLinear(f32 linear)
-{
-    f32 result = linear > 0 ? sqrt(linear) : 0;
-    return(result);
-}
-
-vec3 GammaFromLinear(vec3 linear)
-{
-    vec3 result;
-    result.x = GammaFromLinear(linear.x);
-    result.y = GammaFromLinear(linear.y);
-    result.z = GammaFromLinear(linear.z);
-    return(result);
-}
-
-struct Sphere { vec3 center; f32 radius; };
-struct Triangle { vec3 a, b, c; };
-struct Box { vec3 min_corner, max_corner; };
-
 enum HittableType : u8
 {
     HittableType_Sphere = 0,
@@ -316,6 +310,10 @@ enum HittableType : u8
 
     HittableType_Count
 };
+struct Sphere { vec3 center; f32 radius; };
+struct Triangle { vec3 a, b, c; };
+struct Box { vec3 min_corner, max_corner; };
+
 struct HittableThing
 {
     HittableType type;
@@ -413,18 +411,27 @@ TriangleMesh MakeMeshFromFile(const char *filename)
     return(result);
 }
 
+// TODO: Build an actual acceleration structure then traverse with:
+//      ray intersect root
+//          if miss, continue
+//          if hit internal node, push every children
+//          if hit leaf, hit every HittableThing inside with RayIntersectThing
+//              return best HitResult
+//                 
 struct SceneNode
 {
     Box bounding_box;
-    HittableThing *things; u32 things_count;
+
+    // TODO: SceneNode *Children
+
+    HittableThing *things;
+    u32 things_count;
 };
 
-vec3 vec_min_inf = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
-vec3 vec_max_inf = { FLT_MAX, FLT_MAX, FLT_MAX };
 SceneNode MakeSceneNode(u32 capacity)
 {
     SceneNode result;
-    result.bounding_box = { vec_max_inf, vec_min_inf };
+    result.bounding_box = { { FLT_MAX, FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX, -FLT_MAX } };
     result.things_count = 0;
     result.things = (HittableThing*)malloc(sizeof(HittableThing) * capacity);
     return(result);
@@ -599,24 +606,15 @@ HitResult RayIntersectThing(Ray ray, HittableThing thing)
     if(result.has_hit == 1) { result.material_idx = thing.material_idx; }
     return(result);
 }
-
-#define MAX_THINGS_COUNT 8192u
-// TODO: Build an actual acceleration structure then:
-//      ray intersect root
-//          if miss, continue
-//          if hit internal node, push every children
-//          if hit leaf, hit every HittableThing inside with RayIntersectThing
-//              return best HitResult
-//                  
-vec3 ShootRay(Ray ray, SceneNode world[MAX_THINGS_COUNT], u32 node_count, f32 closest_hit, u32 depth)
+ 
+vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 depth)
 {
     if(depth <= 0) { return(black_color); }
     HitResult best_hit = {};
     for ( u32 idx = 0; idx < node_count; idx++ )
     {
         HitResult hit_bbox = RayIntersectBox(ray, world[idx].bounding_box);
-        if ( hit_bbox.has_hit == 0 ) { continue; }
-        else
+        if ( hit_bbox.has_hit == 1 )
         {
             for ( u32 thing_idx = 0; thing_idx < world[idx].things_count; thing_idx++ )
             {
@@ -668,7 +666,7 @@ vec3 ShootRay(Ray ray, SceneNode world[MAX_THINGS_COUNT], u32 node_count, f32 cl
                     refracted_ray.origin = best_hit.position + OFFSET_EPSILON * best_hit.normal;
                     refracted_ray.direction = Reflect(ray.direction, best_hit.normal);
                 }
-                vec3 surface_shade = white_color * ShootRay(refracted_ray, world, node_count, FLT_MAX, depth - 1);
+                vec3 surface_shade = ShootRay(refracted_ray, world, node_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -685,7 +683,7 @@ int main(void)
     u32 image_height = (u32)((f32)image_width / aspect_ratio);
     color *image_data = (color*)malloc(sizeof(color) * image_width * image_height);
     
-    vec3 camera_center = { 0.0f, 0.0f, 5.0f };
+    vec3 camera_center = { 0.0f, 0.0f, 0.0f };
     vec3 camera_direction = { 0.0f, 0.0f, -1.0f };
 
     f32 vertical_field_of_view_rad = RAD_FROM_DEG(90.0f);
@@ -701,32 +699,25 @@ int main(void)
 
     materials[0] = { MaterialType_Diffuse, {0.4f} };
     materials[1] = { MaterialType_Diffuse, black_color };
-    materials[2] = { MaterialType_Metal, red_color, 0.2f };
+    materials[2] = { MaterialType_Metal, {1.0f, 0.0f, 0.0f} , 0.2f };
     materials[3] = { MaterialType_Metal, {0.95f, 0.35f, 0.25f}, 0.5f };
     materials[4] = { MaterialType_Metal, {0.2f, 0.2f, 0.9f}, 1.0f };
     materials[5] = { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f };
     materials[6] = { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f };
 
-    HittableThing s0 = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, 0 );
-    HittableThing s1 = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, 0 );
-    HittableThing s2 = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, 6 );
-    HittableThing s3 = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.35f, 5 );
-    HittableThing s4 = MakeSphere( { 0.75f, 0.25f, -0.5f }, 0.3f, 4 );
-    HittableThing s5 = MakeSphere( { -1.2f, -0.2f, -1.0f }, 0.45f, 3 );
-    
-    SceneNode world[MAX_THINGS_COUNT];
+    SceneNode *world = (SceneNode*)malloc(sizeof(SceneNode) * 8);
     u32 node_count = 0;
     world[node_count++] = MakeSceneNode(32);
-    PushSphereToNode(&world[0], s0);
-    PushSphereToNode(&world[0], s1);
-    PushSphereToNode(&world[0], s2);
-    PushSphereToNode(&world[0], s3);
-    PushSphereToNode(&world[0], s4);
-    PushSphereToNode(&world[0], s5);
+    PushSphereToNode(&world[0], MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, 0));
+    PushSphereToNode(&world[0], MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, 0));
+    PushSphereToNode(&world[0], MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, 6));
+    PushSphereToNode(&world[0], MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.35f, 5));
+    PushSphereToNode(&world[0], MakeSphere( { 0.75f, 0.25f, -0.5f }, 0.3f, 4));
+    PushSphereToNode(&world[0], MakeSphere( { -1.2f, -0.2f, -1.0f }, 0.45f, 3));
 
-    TriangleMesh cow_mesh = MakeMeshFromFile("data/cow.obj");
-    SceneNode cow_node = MakeSceneNode(cow_mesh);
-    world[node_count++] = cow_node;
+    //TriangleMesh cow_mesh = MakeMeshFromFile("data/cow.obj");
+    //SceneNode cow_node = MakeSceneNode(cow_mesh);
+    //world[node_count++] = cow_node;
 
     for ( u32 y = 0; y < image_height; y++ )
     {
