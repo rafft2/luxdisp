@@ -319,7 +319,7 @@ enum HittableType : u8
 struct HittableThing
 {
     HittableType type;
-    Material material;
+    u32 material_idx;
     union
     {
         Sphere sphere;
@@ -328,60 +328,58 @@ struct HittableThing
     };
 };
 
-HittableThing MakeSphere(vec3 center, f32 radius, Material material)
+HittableThing MakeSphere(vec3 center, f32 radius, u32 material_idx)
 {
     HittableThing result;
     result.type = HittableType_Sphere;
-    result.material = material;
+    result.material_idx = material_idx;
     result.sphere.center = center;
     result.sphere.radius = radius;
     return(result);
 }
 
-HittableThing MakeTriangle(vec3 a, vec3 b, vec3 c, Material material)
+HittableThing MakeTriangle(vec3 a, vec3 b, vec3 c, u32 material_idx)
 {
     HittableThing result;
     result.type = HittableType_Triangle;
-    result.material = material;
+    result.material_idx = material_idx;
     result.triangle.a = a;
     result.triangle.b = b;
     result.triangle.c = c;
     return(result);
 }
-HittableThing MakeTriangle(Triangle triangle, Material material)
+HittableThing MakeTriangle(Triangle triangle, u32 material_idx)
 {
     HittableThing result;
     result.type = HittableType_Triangle;
-    result.material = material;
+    result.material_idx = material_idx;
     result.triangle = triangle;
     return(result);
 }
 
-HittableThing MakeBox(vec3 min_corner, vec3 max_corner, Material material)
+HittableThing MakeBox(vec3 min_corner, vec3 max_corner, u32 material_idx)
 {
     HittableThing result;
     result.type = HittableType_Box;
-    result.material = material;
+    result.material_idx = material_idx;
     result.box.min_corner = min_corner;
     result.box.max_corner = max_corner;
     return(result);
 }
 
-struct triangle_mesh
+struct TriangleMesh
 {
     vec3 *vertices; u32 vertex_count;
     u32 *indices; u32 index_count;
-    HittableThing bounding_box;
 
-    triangle_mesh() = default;
-    triangle_mesh(vec3 *verts, u32 vcount, u32 *idxs, u32 icount, HittableThing bbox) { vertices = verts; vertex_count = vcount; indices = idxs; index_count = icount; bounding_box = bbox;}
+    TriangleMesh() = default;
 };
-triangle_mesh MeshFromFile(const char *filename)
+
+TriangleMesh MakeMeshFromFile(const char *filename)
 {
     FILE *f = fopen(filename, "r");
     ASSERT(f, "cannot open file.");
     char line[256]; u32 vertex_count = 0; u32 index_count = 0;
-
     while ( fgets(line, 128, f) != NULL )
     {
         if(line[0] == 'v') { vertex_count++; }
@@ -391,7 +389,6 @@ triangle_mesh MeshFromFile(const char *filename)
     fseek(f, 0, SEEK_SET);
     vec3 *vertices = (vec3*)malloc((vertex_count + 1) * sizeof(vec3));
     u32 *indices = (u32*)malloc(index_count * sizeof(u32));
-    
     u32 vidx = 1; u32 fidx = 0;
     while ( fgets(line, 256, f) != NULL )
     {
@@ -412,21 +409,46 @@ triangle_mesh MeshFromFile(const char *filename)
     }
     fclose(f);
 
-    vec3 min_corner = vertices[0];
-    vec3 max_corner = vertices[0];
-    for ( u32 i = 0; i < vertex_count; i++ )
+    TriangleMesh result = { vertices, vertex_count, indices, index_count };
+    return(result);
+}
+
+struct SceneNode
+{
+    HittableThing *things; u32 things_count;
+
+    HittableThing bounding_box;
+};
+
+SceneNode MakeSceneNode(TriangleMesh mesh)
+{
+    vec3 min_corner = mesh.vertices[0];
+    vec3 max_corner = mesh.vertices[0];
+    for ( u32 i = 0; i < mesh.vertex_count; i++ )
     {
-        min_corner.x = MINIMUM(min_corner.x, vertices[i].x);
-        min_corner.y = MINIMUM(min_corner.y, vertices[i].y);
-        min_corner.z = MINIMUM(min_corner.z, vertices[i].z);
+        min_corner.x = MINIMUM(min_corner.x, mesh.vertices[i].x);
+        min_corner.y = MINIMUM(min_corner.y, mesh.vertices[i].y);
+        min_corner.z = MINIMUM(min_corner.z, mesh.vertices[i].z);
 
-        max_corner.x = MAXIMUM(max_corner.x, vertices[i].x);
-        max_corner.y = MAXIMUM(max_corner.y, vertices[i].y);
-        max_corner.z = MAXIMUM(max_corner.z, vertices[i].z);
+        max_corner.x = MAXIMUM(max_corner.x, mesh.vertices[i].x);
+        max_corner.y = MAXIMUM(max_corner.y, mesh.vertices[i].y);
+        max_corner.z = MAXIMUM(max_corner.z, mesh.vertices[i].z);
     }
-    HittableThing bounding_box = MakeBox(min_corner, max_corner, materials[1]);
+    HittableThing bounding_box = MakeBox(min_corner, max_corner, 0);
+    u32 count = mesh.index_count / 3;
+    HittableThing *things = (HittableThing*)malloc(sizeof(HittableThing) * count);
+    u32 things_count = 0;
+    for ( u32 i = 0; i < mesh.index_count; i += 3 )
+    {
+        u32 idx0 = mesh.indices[i]; 
+        u32 idx1 = mesh.indices[i + 1];
+        u32 idx2 = mesh.indices[i + 2];
 
-    triangle_mesh result = { vertices, vertex_count, indices, index_count, bounding_box };
+        Triangle t = { mesh.vertices[idx0], mesh.vertices[idx1], mesh.vertices[idx2] };
+        things[things_count++] = MakeTriangle(t, 0);
+    }
+    
+    SceneNode result = {things, things_count, bounding_box};
     return(result);
 }
 
@@ -436,7 +458,7 @@ struct HitResult
     f32 t;
     vec3 position;
     vec3 normal;
-    Material material;
+    u32 material_idx;
 };
 
 HitResult RayIntersectSphere(Ray ray, Sphere sphere)
@@ -553,7 +575,7 @@ HitResult RayIntersectThing(Ray ray, HittableThing thing)
 
         default: { ASSERT(0, "invalid code path"); }
     }
-    if(result.has_hit == 1) { result.material = thing.material; }
+    if(result.has_hit == 1) { result.material_idx = thing.material_idx; }
     return(result);
 }
 
@@ -576,7 +598,7 @@ vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, 
 
     if(best_hit.has_hit)
     {
-        switch ( best_hit.material.type )
+        switch ( materials[best_hit.material_idx].type )
         {
             case MaterialType_Diffuse:
             {
@@ -584,23 +606,23 @@ vec3 ShootRay(Ray ray, HittableThing world[MAX_THINGS_COUNT], u32 things_count, 
                 if(NearZero(scatter_direction)) { scatter_direction = best_hit.normal; }
 
                 Ray scatter_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, scatter_direction };
-                vec3 surface_shade = best_hit.material.albedo * ShootRay(scatter_ray, world, things_count, FLT_MAX, depth - 1);
+                vec3 surface_shade = materials[best_hit.material_idx].albedo * ShootRay(scatter_ray, world, things_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
             case MaterialType_Metal:
             {
-                vec3 reflected_direction = Normalize(Reflect(ray.direction, best_hit.normal) + best_hit.material.roughness * RandomUnitVec3());
+                vec3 reflected_direction = Normalize(Reflect(ray.direction, best_hit.normal) + materials[best_hit.material_idx].roughness * RandomUnitVec3());
                 if(DotProduct(reflected_direction, best_hit.normal) <= 0) { return(black_color); }
 
                 Ray reflected_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, reflected_direction };
-                vec3 surface_shade = best_hit.material.albedo * ShootRay(reflected_ray, world, things_count, FLT_MAX, depth - 1);
+                vec3 surface_shade = materials[best_hit.material_idx].albedo * ShootRay(reflected_ray, world, things_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
             case MaterialType_Dielectric:
             {
-                f32 refraction_ratio = best_hit.material.refraction_index;
+                f32 refraction_ratio = materials[best_hit.material_idx].refraction_index;
                 ray.direction = Normalize(ray.direction);
                 vec3 refracted_direction = Refract(ray.direction, best_hit.normal, refraction_ratio);
                 Ray refracted_ray = { best_hit.position - OFFSET_EPSILON * best_hit.normal, refracted_direction };
@@ -643,30 +665,32 @@ int main(void)
     vec3 pixel_delta_v = viewport_v / (f32)image_height;
     vec3 pixel_upper_left = viewport_upper_left + 0.5f * (pixel_delta_u + pixel_delta_v);
 
-    // TODO: Change material to material_id in hit result
     materials[0] = { MaterialType_Diffuse, {0.4f} };
     materials[1] = { MaterialType_Diffuse, black_color };
     materials[2] = { MaterialType_Metal, red_color, 0.2f };
+    materials[3] = { MaterialType_Metal, {0.95f, 0.35f, 0.25f}, 0.5f };
+    materials[4] = { MaterialType_Metal, {0.2f, 0.2f, 0.9f}, 1.0f };
+    materials[5] = { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f };
+    materials[6] = { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f };
 
-    world[0] = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, materials[0] );
-    world[1] = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, materials[0] );
-    world[2] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f } );
-    world[3] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.35f, { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f } );
-    world[4] = MakeSphere( { 0.75f, 0.25f, -0.5f }, 0.3f, { MaterialType_Metal, {0.2f, 0.2f, 0.9f}, 1.0f } );
-    world[5] = MakeSphere( { -1.2f, -0.2f, -1.0f }, 0.45f, { MaterialType_Metal, {0.95f, 0.35f, 0.25f}, 0.5f } );
-    world[6] = MakeTriangle( {0.4f, 0.7f, -1.0f}, {-0.4f, 0.7f, -1.0f}, {0.0f, 0.0f, -1.0f}, materials[1]);
+    world[0] = MakeSphere( { 0.0f, -100.5f, -1.0f }, 100.0f, 0 );
+    world[1] = MakeSphere( { 2.0f, 0.0f, -1.5f }, 0.5f, 0 );
+    world[2] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.5f, 6 );
+    world[3] = MakeSphere( { 0.0f, 0.0f, -1.0f }, 0.35f, 5 );
+    world[4] = MakeSphere( { 0.75f, 0.25f, -0.5f }, 0.3f, 4 );
+    world[5] = MakeSphere( { -1.2f, -0.2f, -1.0f }, 0.45f, 3 );
+    world[6] = MakeTriangle( {0.4f, 0.7f, -1.0f}, {-0.4f, 0.7f, -1.0f}, {0.0f, 0.0f, -1.0f}, 1);
     u32 things_count = 7;
-
-    triangle_mesh cow_mesh = MeshFromFile("data/cow.obj");
-    for ( u32 i = 0; i < cow_mesh.index_count; i += 3 )
-    {
-        u32 idx0 = cow_mesh.indices[i]; 
-        u32 idx1 = cow_mesh.indices[i + 1];
-        u32 idx2 = cow_mesh.indices[i + 2];
-
-        Triangle t = { cow_mesh.vertices[idx0], cow_mesh.vertices[idx1], cow_mesh.vertices[idx2] };
-        //world[things_count++] = MakeTriangle(t, materials[2]);
-    }
+    
+    TriangleMesh cow_mesh = MakeMeshFromFile("data/cow.obj");
+    // TODO: Build an actual acceleration structure then:
+    //      ray intersect root
+    //          if miss, continue
+    //          if hit internal node, push every children
+    //          if hit leaf, hit every HittableThing inside with RayIntersectThing
+    //              return best HitResult
+    //                  
+    SceneNode cow_node = MakeSceneNode(cow_mesh);
 
     for ( u32 y = 0; y < image_height; y++ )
     {
