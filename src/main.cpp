@@ -606,7 +606,8 @@ HitResult RayIntersectThing(Ray ray, HittableThing thing)
     if(result.has_hit == 1) { result.material_idx = thing.material_idx; }
     return(result);
 }
- 
+
+vec3 sun_direction = Normalize(-vec3(-3.0f, 4.0f, 10.0f));
 vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 depth)
 {
     if(depth <= 0) { return(black_color); }
@@ -632,17 +633,20 @@ vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 de
     {
         switch ( materials[best_hit.material_idx].type )
         {
-            case MaterialType_Diffuse:
+            case ( MaterialType_Diffuse ):
             {
                 vec3 scatter_direction = best_hit.normal + RandomUnitVec3();
                 if(NearZero(scatter_direction)) { scatter_direction = best_hit.normal; }
 
+                vec3 L = -sun_direction;
+                vec3 color = materials[best_hit.material_idx].albedo / PI32 * MAXIMUM(OFFSET_EPSILON, DotProduct(best_hit.normal, L));
+
                 Ray scatter_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, scatter_direction };
-                vec3 surface_shade = materials[best_hit.material_idx].albedo * ShootRay(scatter_ray, world, node_count, FLT_MAX, depth - 1);
+                vec3 surface_shade = color * ShootRay(scatter_ray, world, node_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
-            case MaterialType_Metal:
+            case ( MaterialType_Metal ):
             {
                 vec3 reflected_direction = Normalize(Reflect(ray.direction, best_hit.normal) + materials[best_hit.material_idx].roughness * RandomUnitVec3());
                 if(DotProduct(reflected_direction, best_hit.normal) <= 0) { return(black_color); }
@@ -652,7 +656,7 @@ vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 de
                 return(surface_shade);
             } break;
 
-            case MaterialType_Dielectric:
+            case ( MaterialType_Dielectric ):
             {
                 f32 refraction_ratio = materials[best_hit.material_idx].refraction_index;
                 ray.direction = Normalize(ray.direction);
