@@ -194,13 +194,22 @@ vec3 GammaFromLinear(vec3 linear)
     return(result);
 }
 
+enum RayKind : u8
+{
+    RayKind_Primary = 0,
+    RayKind_Shadow,
+
+    RayKind_Count
+};
 struct Ray
 {
     vec3 origin;
     vec3 direction;
+    RayKind kind;
 
     Ray() = default;
-    Ray(vec3 o, vec3 d) { origin = o; direction = d; }
+    Ray(vec3 o, vec3 d) { origin = o; direction = d; kind = RayKind_Primary; }
+    Ray(vec3 o, vec3 d, RayKind kind) { origin = o; direction = d; kind = kind; }
 };
 
 vec3 RayAt(Ray r, f32 t)
@@ -232,6 +241,15 @@ struct Material
 vec3 sky_color = vec3(0.8f, 0.8f, 1.0f);
 vec3 black_color = vec3(0.0f);
 Material materials[16];
+
+struct Light
+{
+    vec3 position;
+    vec3 color;
+
+    Light() = default;
+};
+Light lights[16];
 
 f32 RandomFloat()
 {
@@ -607,10 +625,10 @@ HitResult RayIntersectThing(Ray ray, HittableThing thing)
     return(result);
 }
 
-vec3 sun_direction = Normalize(-vec3(-3.0f, 4.0f, 10.0f));
-vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 depth)
+u32 ray_count[RayKind_Count];
+HitResult RayIntersectWorld(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit)
 {
-    if(depth <= 0) { return(black_color); }
+    ray_count[ray.kind]++;
     HitResult best_hit = {};
     for ( u32 idx = 0; idx < node_count; idx++ )
     {
@@ -628,7 +646,13 @@ vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 de
             }
         }
     }
+    return(best_hit);
+}
 
+vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, u32 light_count, f32 closest_hit, u32 depth)
+{
+    if(depth <= 0) { return(black_color); }
+    HitResult best_hit = RayIntersectWorld(ray, world, node_count, closest_hit);
     if(best_hit.has_hit)
     {
         switch ( materials[best_hit.material_idx].type )
@@ -637,12 +661,34 @@ vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 de
             {
                 vec3 scatter_direction = best_hit.normal + RandomUnitVec3();
                 if(NearZero(scatter_direction)) { scatter_direction = best_hit.normal; }
+                
+                vec3 hit_position = best_hit.position + OFFSET_EPSILON * best_hit.normal;
+                vec3 surface_shade = black_color;
+                for ( u32 light_idx = 0; light_idx < light_count; light_idx++ )
+                {
+                    vec3 light_position = lights[light_idx].position;
+                    vec3 light_color = lights[light_idx].color;
+                    vec3 light_position_minus_hit_position = light_position - hit_position;
+                    f32 distance_from_light_squared = LengthSquared(light_position_minus_hit_position);
+                    vec3 L = light_position_minus_hit_position / (std::sqrt(distance_from_light_squared));
+                    Ray shadow_ray = { hit_position, L, RayKind_Shadow };
+                    HitResult shadow_hit = RayIntersectWorld(shadow_ray, world, node_count, FLT_MAX);
+                    b32 in_shadow = 0;
+                    if ( shadow_hit.has_hit )
+                    {
+                        f32 distance_from_hit_squared = LengthSquared((shadow_hit.position + OFFSET_EPSILON * shadow_hit.normal) - hit_position);
+                        if ( distance_from_hit_squared < distance_from_light_squared ) { in_shadow = 1; }
+                    }
+                    if ( !in_shadow )
+                    {
+                        vec3 nom = materials[best_hit.material_idx].albedo * light_color * MAXIMUM(0.0f, DotProduct(L, best_hit.normal));
+                        f32 denom = 4.0f * PI32 * distance_from_light_squared;
+                        surface_shade += nom / denom;
+                    }
+                }
 
-                vec3 L = -sun_direction;
-                vec3 color = materials[best_hit.material_idx].albedo / PI32 * MAXIMUM(OFFSET_EPSILON, DotProduct(best_hit.normal, L));
-
-                Ray scatter_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, scatter_direction };
-                vec3 surface_shade = color * ShootRay(scatter_ray, world, node_count, FLT_MAX, depth - 1);
+                Ray scatter_ray = { hit_position, scatter_direction };
+                surface_shade += 0.5f * materials[best_hit.material_idx].albedo * ShootRay(scatter_ray, world, node_count, light_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -652,7 +698,7 @@ vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 de
                 if(DotProduct(reflected_direction, best_hit.normal) <= 0) { return(black_color); }
 
                 Ray reflected_ray = { best_hit.position + OFFSET_EPSILON * best_hit.normal, reflected_direction };
-                vec3 surface_shade = materials[best_hit.material_idx].albedo * ShootRay(reflected_ray, world, node_count, FLT_MAX, depth - 1);
+                vec3 surface_shade = materials[best_hit.material_idx].albedo * ShootRay(reflected_ray, world, node_count, light_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -670,7 +716,7 @@ vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 de
                     refracted_ray.origin = best_hit.position + OFFSET_EPSILON * best_hit.normal;
                     refracted_ray.direction = Reflect(ray.direction, best_hit.normal);
                 }
-                vec3 surface_shade = ShootRay(refracted_ray, world, node_count, FLT_MAX, depth - 1);
+                vec3 surface_shade = ShootRay(refracted_ray, world, node_count, light_count, FLT_MAX, depth - 1);
                 return(surface_shade);
             } break;
 
@@ -682,7 +728,7 @@ vec3 ShootRay(Ray ray, SceneNode* world, u32 node_count, f32 closest_hit, u32 de
 
 int main(void)
 {
-    u32 image_width = 400;
+    u32 image_width = 1920;
     f32 aspect_ratio = 16.0f / 9.0f;
     u32 image_height = (u32)((f32)image_width / aspect_ratio);
     color *image_data = (color*)malloc(sizeof(color) * image_width * image_height);
@@ -703,11 +749,15 @@ int main(void)
 
     materials[0] = { MaterialType_Diffuse, {0.4f} };
     materials[1] = { MaterialType_Diffuse, black_color };
-    materials[2] = { MaterialType_Metal, {1.0f, 0.0f, 0.0f} , 0.2f };
-    materials[3] = { MaterialType_Metal, {0.95f, 0.35f, 0.25f}, 0.5f };
-    materials[4] = { MaterialType_Metal, {0.2f, 0.2f, 0.9f}, 1.0f };
-    materials[5] = { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f };
-    materials[6] = { MaterialType_Dielectric, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f };
+    materials[2] = { MaterialType_Diffuse, {1.0f, 0.0f, 0.0f} , 0.2f };
+    materials[3] = { MaterialType_Diffuse, {0.95f, 0.35f, 0.25f}, 0.5f };
+    materials[4] = { MaterialType_Diffuse, {0.2f, 0.2f, 0.9f}, 1.0f };
+    materials[5] = { MaterialType_Diffuse, {0.5f, 0.6f, 0.95f}, 0.0f, 1.0f/1.33f };
+    materials[6] = { MaterialType_Diffuse, {0.5f, 0.6f, 0.95f}, 0.0f, 1.33f };
+
+    u32 light_count = 0;
+    lights[light_count++] = { {0.0f, 3.0f, -1.0f}, {20.0f} };
+    lights[light_count++] = { {0.0f, 0.0f, 1.0f}, {15.0f} };
 
     SceneNode *world = (SceneNode*)malloc(sizeof(SceneNode) * 8);
     u32 node_count = 0;
@@ -728,13 +778,13 @@ int main(void)
         if ( y % 20 == 0 ) { printf("rendering row: %d.\n", y); }
         for ( u32 x = 0; x < image_width; x++ )
         {
-            vec3 pixel_color = vec3(0.0f); u32 sample_count = 16;
+            vec3 pixel_color = vec3(0.0f); u32 sample_count = 32;
             for ( u32 sample_idx = 0; sample_idx < sample_count; sample_idx++ )
             {
                 vec3 pixel_center = pixel_upper_left + (((f32)x + RandomFloat(-0.5f, 0.5f)) * pixel_delta_u) + (((f32)y + RandomFloat(-0.5f, 0.5f)) * pixel_delta_v);
                 Ray ray = { camera_center, Normalize(pixel_center - camera_center)};
                 u32 max_depth = 8;
-                vec3 surface_color = ShootRay(ray, world, node_count, FLT_MAX, max_depth);
+                vec3 surface_color = ShootRay(ray, world, node_count, light_count, FLT_MAX, max_depth);
                 pixel_color += surface_color;
             }
             pixel_color /= (f32)sample_count;
@@ -743,6 +793,7 @@ int main(void)
     }
     i32 ok = stbi_write_png("output/img.png", image_width, image_height, 4, (u8*)image_data, image_width * 4);
     ASSERT(ok, "stbi_write_png failed.");
+    printf("Total count of primary rays: %d. Total count of shadow rays: %d.\n", ray_count[RayKind_Primary], ray_count[RayKind_Shadow]);
 
     return(0);
 }
